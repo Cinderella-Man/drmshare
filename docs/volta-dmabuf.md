@@ -124,6 +124,10 @@ it airflow straight through its fins. It takes an 8-pin CPU (EPS) power plug, no
 
 ## V1. Switch to NVIDIA's closed 580 driver
 
+First the BIOS: **Above 4G Decoding** on (the V100's 32 GB window needs it), the IOMMU on, Secure Boot off
+([machine-setup.md](machine-setup.md): every step).
+
+
 Coming from the P2P guide's driver 615: note what is installed, release the holds, remove the 615 packages, install 580
 with its kernel source, hold it, reboot. The same switch as for Pascal
 ([pascal-and-volta.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md#the-software-path-on-ubuntu-2604-verified)). There is also a

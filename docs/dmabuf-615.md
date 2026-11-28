@@ -50,6 +50,10 @@ on branch `615-peer-vidmem-dmabuf` of a fork of NVIDIA's open kernel modules, pi
 
 ## D1. Build nvidia-drm with the option
 
+First the BIOS: **Above 4G Decoding** on, Resizable BAR on if the BIOS has it, the IOMMU on, Secure Boot off
+([machine-setup.md](machine-setup.md): every step).
+
+
 Needs Ubuntu's 615 open packages from [procedure.md step 3](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#3-nvidia-driver-6157109-open-kernel-modules-from-the-ubuntu-archive),
 which put the driver source in `/usr/src/nvidia-615.71.09`. The P2P guide's patched driver is not needed.
 

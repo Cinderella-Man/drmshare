@@ -68,10 +68,11 @@ Four things decide whether it works on your machine:
   per board: the P2P guide's [boards page](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md)).
   The same between two cards behind one AMD chipset: keep at most one card there, the others on CPU lanes
   ([troubleshooting](docs/troubleshooting.md#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
-- **A card shares only what fits its memory window** (BAR1). RTX 30 cards and newer show all their memory with Resizable
-  BAR on; a Turing card's stock 256 MB window shares buffers up to 224 MiB, and the P2P guide's
-  [turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3
-  enlarge it. Pascal and Maxwell cards (a GTX 1070 Ti, a GTX 750 Ti) keep a fixed 256 MB window: buffers of up to about
+- **A card shares only what fits its memory window** (BAR1), and that needs **Above 4G Decoding** on in the BIOS
+  ([BIOS](#bios)). RTX 30 cards and newer show all their memory with *Re-Size BAR Support* on; a
+  card left at 256 MB (Turing, or a vBIOS or BIOS without Resizable BAR) shares buffers up to 224 MiB, and the P2P
+  [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) enlarges it with
+  geforce-bar1-resize. Pascal and Maxwell cards (a GTX 1070 Ti, a GTX 750 Ti) keep a fixed 256 MB window: buffers of up to about
   192-224 MiB.
 - **Programs that map a lot of video memory** (llama.cpp with Resizable BAR) need the driver's static BAR1 off,
   `RMForceStaticBar1=0`, for every card ([troubleshooting](docs/troubleshooting.md)).
@@ -79,6 +80,34 @@ Four things decide whether it works on your machine:
   whose memory another card reads in large pieces can freeze when a program starts or stops on it. In a CPU slot it
   passed every run, and writing into it is safe in either slot: that is all llama.cpp does
   ([troubleshooting](docs/troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)).
+
+## BIOS
+
+Memory sharing moves data through each card's memory window (BAR1), so the BIOS decides how much a card can share.
+Every step of the machine's setup, with these settings, the IOMMU and the window size, is in
+[docs/machine-setup.md](docs/machine-setup.md). The names differ between board makers; the test rig's MSI names are given
+where they differ.
+
+- **Above 4G Decoding: on. Without it nothing larger than 256 MB can be shared.** (MSI: *Above 4G memory/Crypto Currency
+  mining*; ASUS, Gigabyte and ASRock: *Above 4G Decoding*.) It lets the firmware place memory windows above 4 GB.
+  Without it no card gets a window larger than 256 MB, and a card with a large window of its own, such as a Tesla V100
+  (32 GB), cannot get its window at all. **Check it again after changing Resizable BAR:** on the test rig's MSI B550,
+  the boot after Re-Size BAR Support was switched off never reached the network, and the machine came up normally once
+  Above 4G memory was enabled again.
+- **Resizable BAR: on, if the BIOS has it.** (MSI, ASUS, Gigabyte: *Re-Size BAR Support*; on ASRock's AMD boards also
+  *C.A.M. (Clever Access Memory)*.) RTX 30 cards and newer then show all their memory. It needs UEFI boot (CSM off). If
+  the BIOS has no such option, or the card's vBIOS offers only 256 MB (every Turing card, many RTX 30 cards),
+  geforce-bar1-resize enlarges the window at every boot without flashing anything
+  ([machine-setup.md step 3](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)). Pascal and
+  Maxwell cards keep a fixed 256 MB window.
+- **IOMMU / AMD-Vi (or VT-d): on or auto**, then passthrough mode in Linux (`iommu=pt`,
+  [machine-setup.md step 2](docs/machine-setup.md#2-iommu-in-passthrough-mode)). Every DRMShare test ran that way; with the IOMMU
+  translating, CUDA P2P lost data silently on the same machines, and DRMShare was not tested so.
+- **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
+  the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK).
+- **A bifurcation splitter** (several cards in one x16 slot, as in [three-generations.md](docs/three-generations.md)):
+  set that slot's lane split first (MSI: *PCI_E1 Lanes Configuration*, for example x4x4x4x4) and its speed (MSI:
+  *PCI_E1 Gen Switch*, Gen3 for a Gen 3 splitter); with the defaults the board finds no card behind it.
 
 ## Results
 
@@ -157,6 +186,7 @@ every pair from this repository and from the P2P guide, side by side. The `not t
 | Cards | Generations | CUDA P2P | DRMShare |
 |---|---|---|---|
 | Tesla V100 + RTX 3090 | Volta + Ampere | **not possible**: the V100 needs the closed driver 580, and CUDA refuses peer access between two architectures (NVIDIA's `ForceP2P` key makes the kernel driver agree, but CUDA still offers no peer access, also with a patched copy of `libcuda` for 580; allowing P2P reads as well froze the machine with the V100 in a chipset slot: [volta-dmabuf.md](docs/volta-dmabuf.md#nvidias-forcep2p-key-the-kernel-says-yes-cuda-still-says-no)) | **works** on 580: 2.96 / 3.26 GB/s, 5.62 GB/s both ways, soak 20/20; llama.cpp Qwen3.8-27B identical, prompts +19 % with the V100 in the x4 chipset slot (with it in x16, host RAM is faster), while llama.cpp's CUDA backend is faster than both even through host RAM (719 against 412 tokens/s) ([volta-dmabuf.md](docs/volta-dmabuf.md)); NCCL through the experimental fork: large all-reduces +44 %, llama.cpp's CUDA backend +29 % on prompts, 1,017-1,028 tokens/s with llama.cpp-drmshare's changes ([nccl.md](docs/nccl.md)); a V100 in a chipset slot can freeze when read while a program starts or stops on it ([troubleshooting](docs/troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)) |
+| Tesla V100 + RTX 3080 12 GB (Zotac) | Volta + Ampere | **not possible**, as above | **works** on 580 (2026-11-28): 2.96 / 3.26 GB/s, both ways at once 2.77 + 2.87 GB/s, soak 10/10, 0 wrong words; the RTX 3080 behind the chipset, its window enlarged from 256 MB to 16 GB with geforce-bar1-resize (Resizable BAR off in the BIOS, [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)) |
 | Tesla V100 + RTX 2060 | Volta + Turing | **not possible**, as above | **works** on 580: 2.91 / 3.28 GB/s, soak 20/20 (with an 8 GB window on the RTX 2060; with its stock 256 MB window, buffers up to 224 MiB) |
 | Tesla V100 + GTX 1070 Ti | Volta + Pascal | **not possible**, as above | **works** on 580: 2.96 / 3.28 GB/s, soak 20/20; the 1070 Ti shares up to 224 MiB (256 MB window) |
 | Tesla V100 + GTX 1650 SUPER | Volta + Turing (TU116) | **not possible**, as above | **works** on 580 through a USB-cable x1 riser held at 2.5 GT/s: 0.21 / 0.21 GB/s (the riser's limit), 0 wrong, also with a V100 + RTX 3090 pair busy at the same time; NCCL through the fork with `readback` (the default `release` let wrong data through), llama.cpp answers identical to stock NCCL ([volta-dmabuf.md](docs/volta-dmabuf.md#v100--gtx-1650-super-volta--turing-tu116-three-cards-in-one-machine), [nccl.md](docs/nccl.md#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090)) |
@@ -176,6 +206,7 @@ every pair from this repository and from the P2P guide, side by side. The `not t
 
 | | |
 |---|---|
+| [docs/machine-setup.md](docs/machine-setup.md) | **First, for any machine:** the BIOS settings by name (Above 4G Decoding, Resizable BAR, CSM, IOMMU, Secure Boot, a splitter's lanes), the IOMMU in passthrough mode, and a memory window at least as large as each card's memory with geforce-bar1-resize (every Turing card, RTX 30 cards without Resizable BAR). |
 | [docs/volta-dmabuf.md](docs/volta-dmabuf.md) | Where it started: a Tesla V100 with an RTX 3090 (also an RTX 2060 and a GTX 1070 Ti) on NVIDIA's driver 580. Why nothing else works for a V100, the change, how to build and load it, tests, the llama.cpp all-reduce (V6), a board that does not carry peer traffic. |
 | [docs/dmabuf-615.md](docs/dmabuf-615.md) | The same on Ubuntu's driver 615 for Turing and newer, tested on an RTX 2060 + RTX 3060; llama.cpp on that pair (D4); three RTX 3090s at once (D5). |
 | [docs/dmabuf-drivers.md](docs/dmabuf-drivers.md) | Every NVIDIA branch from 580 to 620: which version of the change it takes, what was tested, all results in one table, llama.cpp on each driver, how to build for another version. |
@@ -185,7 +216,7 @@ every pair from this repository and from the P2P guide, side by side. The `not t
 | [docs/test-rig-log.md](docs/test-rig-log.md) | What was run on the test rig on 2026-11-25, in order: what worked, what did not, the dead ends and false alarms, and what the tests do not show. |
 | [benchmarks/llama](benchmarks/llama/README.md) | llama.cpp tensor parallel on the RTX 2060 + RTX 3060: scripts, results on three drivers, and a crash at exit on driver 615. |
 | [tools/](tools) | `p2p_dmabuf.cpp` (the Vulkan test: share, copy both ways, check every word), `staged_baseline.cu` (CUDA through host RAM, the baseline), `keep_busy.cu` (keeps a receiving card out of its idle state), `bar1_probe.cpp` (how much host-visible video memory Vulkan can map), `p2p_iomem.cu` (the P2P guide's I/O-memory route, compared in volta-dmabuf.md), `stale_test.cu` (thousands of NCCL all-reduces back to back, every element checked: [nccl.md](docs/nccl.md)); the changed `nvidia-drm` for 580 and 615, the changed llama.cpp and the NCCL fork as pinned submodules. |
-| [scripts/](scripts) | The steps as scripts, for a test machine: `drv-test.sh` (build DRMShare's `nvidia-drm` for the running driver and run every test: D1-D3 in one go), `switch-driver.sh` (another Ubuntu driver branch), `run-driver.sh` (NVIDIA's `.run` installer for branches Ubuntu does not package), `reload-nvidia.sh` (reload with driver keys, without a reboot), `x1-riser-gen1.sh` with its service (keeps cards on x1 risers at a link speed the riser carries), `dflash_add_head.py` (gives a DFlash draft its own embeddings and head, for llama.cpp's tensor split). |
+| [scripts/](scripts) | `gpu-usbc-off` (Turing cards: removes the USB-C functions that block the BAR1 resize, [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)). The steps as scripts, for a test machine: `drv-test.sh` (build DRMShare's `nvidia-drm` for the running driver and run every test: D1-D3 in one go), `switch-driver.sh` (another Ubuntu driver branch), `run-driver.sh` (NVIDIA's `.run` installer for branches Ubuntu does not package), `reload-nvidia.sh` (reload with driver keys, without a reboot), `x1-riser-gen1.sh` with its service (keeps cards on x1 risers at a link speed the riser carries), `dflash_add_head.py` (gives a DFlash draft its own embeddings and head, for llama.cpp's tensor split). |
 | [patches/](patches) | `595-per-device-registry-keys.diff`: 615's per-card option lookup for driver 595 ([troubleshooting](docs/troubleshooting.md)). |
 | [docs/assets](docs/assets) | Infographics: V100 + RTX 3090, and five generations on driver 580 (`make_infographic.py`); every llama.cpp route on the V100 + RTX 3090 (`llama-routes-v100-3090.html`, the table above), and in both slot layouts (`llama-routes-v100-3090-swapped.png`). |
 
