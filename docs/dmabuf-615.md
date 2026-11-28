@@ -156,7 +156,10 @@ ALL OK
 ```
 
 The last line must be `ALL OK`, and the exporter must say `nvidia_drm`: with the stock module it says `drm`, and the
-run stops at `B cannot import A's dma-buf: no common memory type`. Both directions at once, and CUDA's copy through
+run stops at `B cannot import A's dma-buf: no common memory type`. D0 to D3 were run again as written on 2026-11-28, from a fresh clone, on
+three RTX 3090s on another machine (AMD X570, one card behind the chipset, 256 MB windows): D0's checks (615 was already
+installed), D1 in 27 s, D2 `Y`, and D3 `ALL OK` in all four directions tried, 0 wrong words, 6.60 GB/s through the
+chipset's x4 link and 13.2 GB/s between the two cards on CPU lanes. Both directions at once, and CUDA's copy through
 system memory for comparison, as in V4 (build [`staged_baseline.cu`](../tools/staged_baseline.cu) for both cards:
 `-gencode=arch=compute_75,code=sm_75 -gencode=arch=compute_86,code=sm_86`).
 
