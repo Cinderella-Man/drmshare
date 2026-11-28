@@ -210,4 +210,4 @@ These pages started in the P2P guide and moved here on 2026-11-25, with their hi
 - [TheBlueMatt](https://github.com/TheBlueMatt/llama.cpp/commit/5eb904aaad6cc865bed2b30aad2559ef90558563): the first
   direct GPU-to-GPU Vulkan all-reduce for llama.cpp, on Intel Xe.
 - [noon-at-cgn/geforce-bar1-resize](https://github.com/noon-at-cgn/geforce-bar1-resize): the larger memory window of the
-  Turing cards.
+  Turing cards (used now through [the fork](https://github.com/Cinderella-Man/geforce-bar1-resize)).
