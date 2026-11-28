@@ -92,7 +92,7 @@ here). Pin the reviewed commit:
 cd ~
 git clone https://github.com/Cinderella-Man/geforce-bar1-resize.git
 cd geforce-bar1-resize
-git checkout 587936703641b78595e86e98dacfe6d351493b4d
+git checkout 5033f430c9d0a9728e24386eb310d51e1f1ee8fd
 ```
 
 Read-only check, one card at a time, with its memory size (`24G` for an RTX 3090, `12G` or `10G` for an RTX 3080,
@@ -171,4 +171,6 @@ sudo dmesg | grep -E 'RmInitAdapter failed|kbusVerifyBar2' || echo clean
 ```
 
 It must print `clean`. Verified on the test rig: two Turing cards (8 GB and 4 GB) and a Zotac RTX 3080 12 GB with
-Resizable BAR off in the BIOS (256 MB to 16 GB, also through `0x610`).
+Resizable BAR off in the BIOS (256 MB to 16 GB, also through `0x610`). On another machine: an RTX 4080 SUPER (Ada) with Resizable BAR off,
+256 MB to 16 GB at boot by the plain resize; `0x610` run by hand on it also gave 16, 32 and 64 GiB
+([the fork's hardware.md](https://github.com/Cinderella-Man/geforce-bar1-resize/blob/main/docs/hardware.md#ada-0x610-on-an-rtx-4080-super-ad103)).
