@@ -45,30 +45,61 @@ on branch `615-peer-vidmem-dmabuf` of a fork of NVIDIA's open kernel modules, pi
 |---|---|
 | Board, CPU | B550 board, Ryzen 9 3900X |
 | GPU in the CPU slot | RTX 3060, PCIe 4.0 x16, 16 GB window (Resizable BAR) |
-| GPU in the chipset slot | RTX 2060, PCIe 3.0 x4, 8 GB window ([turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3) |
+| GPU in the chipset slot | RTX 2060, PCIe 3.0 x4, 8 GB window ([machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)) |
 | Software | Ubuntu 26.04.1, kernel 7.0.0-44, `nvidia-driver-615-open` 615.71.09 (Ubuntu's packages, DKMS), `iommu=pt`, Ubuntu's CUDA 12.4 for the baseline |
 
-## D1. Build nvidia-drm with the option
+## D0. Install driver 615.71.09
 
 First the BIOS: **Above 4G Decoding** on, Resizable BAR on if the BIOS has it, the IOMMU on, Secure Boot off
 ([machine-setup.md](machine-setup.md): every step).
 
+Then Ubuntu's own packages of the 615 branch, with the open kernel modules; they put the driver source in
+`/usr/src/nvidia-615.71.09`, which D1 builds from. `ubuntu-drivers devices` recommends `nvidia-driver-595-open`: do not
+take that one, install the 615 branch by name. (Coming from driver 580 as in [volta-dmabuf.md](volta-dmabuf.md): first
+`sudo apt-mark unhold` the 580 packages and `sudo apt purge` them, as V1 does for 615.)
 
-Needs Ubuntu's 615 open packages from [procedure.md step 3](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#3-nvidia-driver-6157109-open-kernel-modules-from-the-ubuntu-archive),
-which put the driver source in `/usr/src/nvidia-615.71.09`. The P2P guide's patched driver is not needed.
+```bash
+sudo apt install -y nvidia-driver-615-open
+```
+
+```bash
+sudo reboot
+```
+
+Check:
+
+```bash
+cat /proc/driver/nvidia/version
+ls -d /usr/src/nvidia-615.71.09
+```
+
+The first line must contain `NVIDIA UNIX Open Kernel Module for x86_64  615.71.09`, and the directory must exist.
+
+The `nvidia-drm` you build in D1 must match the running driver's version exactly. Hold every 615 package, so that apt
+(or unattended-upgrades) does not move them to a newer release:
+
+```bash
+dpkg -l | awk '/^ii/ && $2 ~ /615/ {print $2}' | xargs sudo apt-mark hold
+```
+
+Undo later with `apt-mark unhold`, the same way.
+
+## D1. Build nvidia-drm with the option
+
+Needs the 615 packages of [D0](#d0-install-driver-6157109). The P2P guide's patched driver is not needed.
 
 Take a copy of that source, apply the build fixes Ubuntu's DKMS applies for your kernel, and put the three changed
 files in. DKMS lists the fixes in `dkms.conf` (`PATCH[n]`, each with the kernels it is for in `PATCH_MATCH[n]`); a copy
 built by hand does not get them. On kernel 7.0 these are two:
 
 ```bash
-cd ~/how-to-enable-p2p-on-nvidia-gpus
+cd ~/drmshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-615
 grep -E '^PATCH(_MATCH)?\[' /usr/src/nvidia-615.71.09/dkms.conf
 cp -a /usr/src/nvidia-615.71.09 ~/nv615-src
 cd ~/nv615-src
 for p in buildfix_kernel_7.0-dma_buf_invalidate_mappings.patch buildfix_kernel_7.0-cxl_structs.patch; do patch -p1 < patches/$p; done
-cp ~/how-to-enable-p2p-on-nvidia-gpus/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
+cp ~/drmshare/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
 make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 modinfo -F parm nvidia-drm.ko | grep peer
 ```
@@ -104,7 +135,7 @@ into it.
 
 ```bash
 sudo apt install -y libvulkan-dev
-cd ~/how-to-enable-p2p-on-nvidia-gpus/tools
+cd ~/drmshare/tools
 g++ -O2 -std=c++17 p2p_dmabuf.cpp -o p2p_dmabuf -lvulkan
 ./p2p_dmabuf 0 1 64
 ./p2p_dmabuf 1 0 64
@@ -151,7 +182,7 @@ Expected: GPU 0 at `P2` and link generation 3 while the copy runs, and about 2.9
 The changed llama.cpp of [volta-dmabuf.md V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory)
 runs on this pair unchanged: with `GGML_VK_ALLREDUCE_P2P=1` its tensor-parallel mode (`-sm tensor`) adds up each
 layer's results through shared video memory instead of host RAM. Before loading a model larger than about 4 GB, give
-**both** cards `RMForceStaticBar1=0` ([procedure step 11b](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#11b-driver-dynamic-bar1-for-each-card-rmforcestaticbar10)):
+**both** cards `RMForceStaticBar1=0` ([the commands](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)):
 with static BAR1 on, the RTX 3060 lets Vulkan map only 4 GB of its 16 GB window, and the kernel log fills with driver
 lines ([troubleshooting](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)).
 
@@ -211,7 +242,7 @@ memory sharing, even without P2P: 1,366 tokens/s on 2048-token prompts and 51.2 
 (through host memory), 1,695 / 54.7 with the patched driver, against 1,213 / 37.0 here
 ([the P2P guide's three-cards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/three-cards.md#llamacpp-build-it-with-nccl)).
 Whole stacks compared on different days, not copy paths. For cards that CUDA runs, use the CUDA backend built with
-NCCL; memory sharing is for pairs CUDA cannot join and for Vulkan programs.
+NCCL ([nccl.md step 2](nccl.md#2-build-llamacpp-with-nccl) builds it); memory sharing is for pairs CUDA cannot join and for Vulkan programs.
 
 Problems: one `llama-bench` run in 41 aborted at exit with a heap corruption, not reproduced in 38 more tries (with and
 without AddressSanitizer); after a two-hour benchmark (copies, shader writes, perplexity and serving), unloading the changed module left one card's display engine hung
@@ -243,7 +274,7 @@ Both ways at once gives 5.62 GB/s, the same as every V100 pair on 580: the x4 ch
   and nothing said so ([volta-dmabuf.md](volta-dmabuf.md#on-a-board-that-does-not-carry-peer-traffic)).
 - **Vulkan only.** CUDA, NCCL, PyTorch and vLLM do not see this route.
 - **A card shares only what fits its memory window.** A Turing card's stock 256 MB window shares buffers up to
-  224 MiB (measured on 580 with an RTX 2060); [turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3 enlarge it. RTX 30 cards and newer usually
+  224 MiB (measured on 580 with an RTX 2060); [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) enlarges it. RTX 30 cards and newer usually
   show all their memory with Resizable BAR on.
 - **An idle receiving card in a narrow slot is slow** (above). Under a real load it is not.
 - **Write across, do not read across** in bulk: reads of the other card's memory are slower, and heavy reads in both
@@ -266,4 +297,5 @@ Reboot: the stock `nvidia-drm` loads again, and the crash settings of D2 are gon
 
 As for [volta-dmabuf.md](volta-dmabuf.md#credits): Christian König and the amdgpu developers for the dma-buf technique,
 and NVIDIA for shipping `nvidia-drm` and the driver's kernel interface as source. The RTX 2060's 8 GB window comes from
-[noon-at-cgn/geforce-bar1-resize](https://github.com/noon-at-cgn/geforce-bar1-resize) ([turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md)).
+[noon-at-cgn/geforce-bar1-resize](https://github.com/noon-at-cgn/geforce-bar1-resize) (a fork of it is pinned in
+[machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)).

@@ -50,7 +50,7 @@ kernel log has no line from the driver (apart from the expected refusal of a buf
 chipset slot is the ceiling. The 4-byte copy varies between runs and buffer sizes (1.5-3.2 µs); through system memory
 it takes 13.5-21.5 µs. On the RTX 2060 + RTX 3060 one-way copies were timed with the receiving card kept busy
 ([why](dmabuf-615.md#d3-test-each-card-writes-and-reads-the-others-memory)). The memory window limits what a card can
-share: a 256 MB window (GTX 1070 Ti; RTX 2060 before [turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3) shares buffers up to 224 MiB.
+share: a 256 MB window (GTX 1070 Ti; RTX 2060 before [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)) shares buffers up to 224 MiB.
 
 Software: Ubuntu 26.04.1, kernel 7.0.0-44, Ubuntu's driver packages (DKMS), `iommu=pt`, B550 board with a Ryzen 9
 3900X; the two V100s on Ubuntu 24.04.5, kernel 7.0.0-43, ASUS TUF GAMING B450-PLUS II with a Ryzen 7 5700X.
@@ -74,7 +74,7 @@ tokens/s on all three. On 615 `llama-bench` sometimes crashes at exit, inside NV
 All three need `RMForceStaticBar1=0` for the RTX 3060, or the kernel log fills with driver lines while the model loads
 ([troubleshooting](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)).
 **On 595 the per-card form of that key (`NVreg_RegistryDwordsPerDevice`, as in
-[procedure step 11b](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#11b-driver-dynamic-bar1-for-each-card-rmforcestaticbar10)) never reaches the last card
+[troubleshooting](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)) never reaches the last card
 the driver sets up**: 595 looks each card up in its device list before adding it there. 580 and 615 apply it to every
 card. On 595 give the key to all cards (`NVreg_RegistryDwords="RMForceStaticBar1=0"`). The 595 numbers above ran with
 595's `nvidia.ko` rebuilt with 615's version of that lookup (three files of `kernel-open`, not published); the same
@@ -86,8 +86,9 @@ run without it, static BAR1 still on for the RTX 3060, gave the same speeds.
 For any other version, apply the change as a diff to that driver's own source:
 
 ```bash
-cd ~/how-to-enable-p2p-on-nvidia-gpus
-git submodule update --init --depth 2 tools/open-gpu-kernel-modules-615
+cd ~/drmshare   # this repository
+git submodule update --init --depth 1 tools/open-gpu-kernel-modules-615
+git -C tools/open-gpu-kernel-modules-615 fetch -q --deepen=1   # its parent commit: NVIDIA's own 615.71.09
 git -C tools/open-gpu-kernel-modules-615 diff HEAD~1 HEAD -- kernel-open/nvidia-drm > ~/peer-vidmem.diff
 V=$(modinfo -F version nvidia)
 cp -a /usr/src/nvidia-$V ~/nv-src
@@ -98,8 +99,8 @@ make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 modinfo -F parm nvidia-drm.ko | grep peer
 ```
 
-For 580 and 590 take `tools/open-gpu-kernel-modules-580` instead. `--depth 2` fetches the commit's parent, which the
-diff needs. Before `patch`, apply the files in `patches/` that `dkms.conf` lists for your kernel (`PATCH[n]`, matched
+For 580 and 590 take `tools/open-gpu-kernel-modules-580` instead. `--deepen=1` fetches the commit's parent, which the
+diff needs (`--depth 2` alone would not, once D1 or V2 has fetched the submodule one commit deep). Before `patch`, apply the files in `patches/` that `dkms.conf` lists for your kernel (`PATCH[n]`, matched
 against `uname -r` by `PATCH_MATCH[n]`), as DKMS does: on kernel 7.0, Ubuntu's 615 lists two (see dmabuf-615.md D1),
 Ubuntu's 595 none. Then load and test as in [dmabuf-615.md](dmabuf-615.md) D2 and D3.
 

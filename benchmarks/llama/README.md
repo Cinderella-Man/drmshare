@@ -44,7 +44,7 @@ Two problems turned up on the way, neither caused by memory sharing:
 
 | | |
 |---|---|
-| GPU 0 | RTX 2060 6 GB (TU104), B550 chipset slot, PCIe 3.0 x4, 8 GB window ([turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3) |
+| GPU 0 | RTX 2060 6 GB (TU104), B550 chipset slot, PCIe 3.0 x4, 8 GB window ([machine-setup.md step 3](../../docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)) |
 | GPU 1 | RTX 3060 12 GB (GA106), CPU slot, PCIe 4.0 x16, 16 GB window (Resizable BAR) |
 | Memory sharing | DRMShare `nvidia-drm` loaded by hand: the 580 version on 580, the 615 version on 595 and 615 ([dmabuf-drivers.md](../../docs/dmabuf-drivers.md)); before each Qwen run the driver test of [dmabuf-615.md](../../docs/dmabuf-615.md) D3 passed (1 GiB each way byte-exact, both ways 5.61-5.63 GB/s, 10 x 1 GiB soak, no driver line in the kernel log) |
 | Static BAR1 | off for both cards (`RMForceStaticBar1=0`): on 580 for all cards at once (`NVreg_RegistryDwords`), on 615 per card, on 595 per card with `nvidia.ko` rebuilt with 615's version of the per-card lookup ([why](../../docs/dmabuf-drivers.md#llamacpp-on-each-driver)). The `-static-bar1-on` folders are the runs before that, with static BAR1 still on for the RTX 3060 |
@@ -127,7 +127,7 @@ change, for another llama.cpp tree.
 ## Run it
 
 ```bash
-cd ~/how-to-enable-p2p-on-nvidia-gpus
+cd ~/drmshare   # this repository
 git submodule update --init --depth 1 tools/llama.cpp
 cmake -S tools/llama.cpp -B tools/llama.cpp/build-vk -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF
 cmake --build tools/llama.cpp/build-vk -j6 --target llama-bench llama-perplexity llama-server
@@ -140,8 +140,8 @@ Load the DRMShare `nvidia-drm` first ([dmabuf-615.md](../../docs/dmabuf-615.md) 
 stopped. Without it the shared-memory runs fall back to host RAM, and their log has no `all-reduce writes straight
 into peer VRAM` line. `run.sh` takes the split from each card's memory, counts the driver's kernel log lines per step
 when it runs as root, and takes about 15 minutes for this model (the first run after a driver change compiles shaders
-for a few minutes more). The perplexity text here was the P2P guide's own text (its README and docs), 72 KB; any text works, as long as both
-settings read the same file.
+for a few minutes more). The recorded runs used the P2P guide's own text (its README and docs, 72 KB) for the perplexity;
+the command above takes this repository's. Any text works, as long as both settings read the same file.
 
 | File | What |
 |---|---|

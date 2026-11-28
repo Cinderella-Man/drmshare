@@ -121,7 +121,9 @@ sudo systemctl enable x1-riser-gen1.service
 ```
 
 It only touches cards on an x1 link; undo with `sudo systemctl disable x1-riser-gen1.service`. The NVIDIA module must
-not be in the initramfs (it is not on Ubuntu), or it loads before the service runs.
+not be in the initramfs (a fresh Ubuntu 26.04 puts it there: check and fix as in
+[machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)), or it loads before the
+service runs.
 
 **Is a riser close to its limit?** Look at the riser link's correctable errors under load: `lspci -vvv` (`CESta` on the
 card and on the port above it) or `/sys/bus/pci/devices/<card>/aer_dev_correctable`. An outside report's USB-cable
@@ -164,9 +166,20 @@ host-visible video memory when Resizable BAR is on. Once those 4 GB are used, ev
 driver (the log lines) and llama.cpp quietly falls back to plain video memory. A card whose window the driver does not
 map statically (here the RTX 2060 with its 8 GB window for 6 GB) maps all its memory without a line.
 
-**Fix:** turn static BAR1 off for that card with `RMForceStaticBar1=0`, the per-card option of
-[procedure step 11b](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#11b-driver-dynamic-bar1-for-each-card-rmforcestaticbar10), for **every** card, and
-reboot. If the geforce-bar1-resize tool writes that file, its default `DRIVER_OPTION=auto` covers only the cards it
+**Fix:** turn static BAR1 off with the driver's per-card key `RMForceStaticBar1=0`, for **every** card, and reboot.
+Without geforce-bar1-resize, write the line yourself (driver 580 and 615; on 595 the per-card form misses a card, use
+`NVreg_RegistryDwords="RMForceStaticBar1=0"` there, [dmabuf-drivers.md](dmabuf-drivers.md)). The file name is the one
+geforce-bar1-resize uses, so the two never write competing lines:
+
+```bash
+LINE=$(for g in $(lspci -D -d 10de::0300 | awk '{print $1}'); do printf 'pci=%s;RMForceStaticBar1=0;' "$g"; done)
+echo "options nvidia NVreg_RegistryDwordsPerDevice=\"$LINE\"" | sudo tee /etc/modprobe.d/zz-geforce-bar1-resize.conf
+```
+
+If the initramfs carries the NVIDIA driver ([machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)
+shows how to check), run `sudo update-initramfs -u` too, or the driver loads with the old options.
+
+If geforce-bar1-resize is installed, it writes that file: its default `DRIVER_OPTION=auto` covers only the cards it
 enlarged itself; a card with a large window of its own (most RTX 30 and newer with Resizable BAR on) needs
 `DRIVER_OPTION=on` in `/etc/geforce-bar1-resize.conf`, then:
 

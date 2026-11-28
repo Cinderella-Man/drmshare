@@ -119,7 +119,7 @@ address list only to importers that set it.
 | Memory windows | 32 GB each, from the factory | 32 GB each |
 | Software | Ubuntu 24.04.5, kernel 7.0.0-43, `nvidia-driver-580` 580.178.04 (Ubuntu's prebuilt modules), CUDA 12.9 | Ubuntu 26.04.1, kernel 7.0.0-44, `nvidia-driver-580` 580.178.04 (DKMS), Ubuntu's CUDA 12.4 |
 
-Both run `iommu=pt` ([procedure.md step 4](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#4-iommu-in-passthrough-mode)). A V100 PCIe has no fan: give
+Both run `iommu=pt` ([machine-setup.md step 2](machine-setup.md#2-iommu-in-passthrough-mode)). A V100 PCIe has no fan: give
 it airflow straight through its fins. It takes an 8-pin CPU (EPS) power plug, not a PCIe one.
 
 ## V1. Switch to NVIDIA's closed 580 driver
@@ -154,7 +154,7 @@ MIT/GPL" against "MIT"), and the three files are not that one. The build links N
 shipped, as a normal driver install does; only `nvidia-drm.ko` is used.
 
 ```bash
-cd ~/how-to-enable-p2p-on-nvidia-gpus
+cd ~/drmshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-580
 cp -a /usr/src/nvidia-580.178.04 ~/nv580-src
 cp tools/open-gpu-kernel-modules-580/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} ~/nv580-src/nvidia-drm/
@@ -188,7 +188,7 @@ card. GPU numbers follow the PCI bus order, as `nvidia-smi` counts them; the fir
 
 ```bash
 sudo apt install -y libvulkan-dev
-cd ~/how-to-enable-p2p-on-nvidia-gpus/tools
+cd ~/drmshare/tools
 g++ -O2 -std=c++17 p2p_dmabuf.cpp -o p2p_dmabuf -lvulkan
 ./p2p_dmabuf 0 1 64
 ./p2p_dmabuf 1 0 64
@@ -262,7 +262,7 @@ same driver and steps.
 At 512 MiB its buffer no longer fits the window: `nvidia-drm` logs `Failed to map NvKmsKapiMemory` and the import is
 refused (`no common memory type`). No crash, no wrong data.
 
-**With the window enlarged to 8 GB** ([turing.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/turing.md) T1-T3: the boot-time resize after the USB-C step), 1 GiB,
+**With the window enlarged to 8 GB** ([machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory): the boot-time resize after the USB-C step), 1 GiB,
 every word checked:
 
 | | Through system memory (CUDA's `cudaMemcpyPeer`) | Memory sharing |
@@ -388,7 +388,7 @@ Four later commits (2026-11-26) are for llama.cpp's CUDA backend and change noth
 
 ```bash
 sudo apt install -y glslc spirv-headers glslang-tools libvulkan-dev cmake build-essential
-cd ~/how-to-enable-p2p-on-nvidia-gpus
+cd ~/drmshare   # this repository
 git submodule update --init --depth 1 tools/llama.cpp
 cd tools/llama.cpp
 cmake -B build-vk -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF
@@ -522,7 +522,7 @@ card behind such a chipset; more cards need CPU lanes.
 
 - Reboot: the stock `nvidia-drm` loads again, and the crash settings of V3 are gone.
 - Back to the P2P guide's driver 615: remove the 580 packages (`apt-mark unhold`, `apt purge`) and install the 615
-  packages again as in [procedure.md step 3](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/procedure.md#3-nvidia-driver-6157109-open-kernel-modules-from-the-ubuntu-archive);
+  packages again as in [dmabuf-615.md D0](dmabuf-615.md#d0-install-driver-6157109);
   `~/nvidia-packages-before-580.txt` lists what was there.
 
 ## NVIDIA's ForceP2P key: the kernel says yes, CUDA still says no

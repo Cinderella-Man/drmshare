@@ -5,6 +5,12 @@ what fits that window, and the IOMMU must let one card's copies into the other. 
 same as the P2P guide's procedure steps 1, 4, 4b and 16a. Then go on with your driver's page: [volta-dmabuf.md](volta-dmabuf.md)
 (V100, Pascal, Maxwell on driver 580) or [dmabuf-615.md](dmabuf-615.md) (Turing and newer on 615).
 
+The commands on these pages run from this repository, cloned to `~/drmshare`:
+
+```bash
+git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
+```
+
 ## 1. BIOS
 
 The names differ between board makers; the test rig's MSI names are given where they differ.
