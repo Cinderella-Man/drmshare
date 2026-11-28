@@ -75,8 +75,11 @@ modinfo -F parm nvidia-drm.ko | grep peer
 
 Expected: a 147 MB checkout, about 30 seconds of build, and
 `peer_vidmem_dmabuf:Export video memory as dma-bufs another GPU can import (memory sharing through BAR1, not CUDA P2P) (bool)`.
-Without the kernel 7.0 fixes the build stops at `nv-linux.h: error: field 'cxlds' has incomplete type`. Ubuntu's fixes
-do not touch the three files. Only `nvidia-drm.ko` is used; the other modules of this build stay unused.
+Without the kernel 7.0 fixes the build stops at `nv-linux.h: error: field 'cxlds' has incomplete type`. With them it
+can still stop there in a tree built before for another kernel: its `conftest/` describes the old kernel (seen in an
+outside report with the P2P driver). Run `make SYSSRC=/lib/modules/$(uname -r)/build clean` first, which removes it,
+or start from a fresh copy of `/usr/src/nvidia-615.71.09`. Ubuntu's fixes do not touch the three files. Only
+`nvidia-drm.ko` is used; the other modules of this build stay unused.
 
 ## D2. Load it (until the next reboot)
 

@@ -20,7 +20,8 @@ The names differ between board makers; the test rig's MSI names are given where 
   the BIOS has no such option, or the card's vBIOS offers only 256 MB (every Turing card, many RTX 30 cards), step 3
   does the same job without it. Pascal and Maxwell cards keep a fixed 256 MB window (buffers of up to 192-224 MiB).
 - **CSM (Compatibility Support Module): off** if you use Resizable BAR from the BIOS; geforce-bar1-resize works either
-  way.
+  way (an outside report with the P2P driver: two RTX 3090s booted in legacy mode on an X99 board with no Resizable BAR
+  setting, both enlarged from 256 MB to 32 GB).
 - **IOMMU / AMD-Vi (or VT-d): on or auto.** Step 2 puts it in passthrough mode.
 - **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
   the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK).
@@ -73,7 +74,9 @@ for d in $(lspci -D -d 10de::0300 | awk '{print $1}') $(lspci -D -d 10de::0302 |
   and many RTX 30 cards): [geforce-bar1-resize](https://github.com/Cinderella-Man/geforce-bar1-resize) enlarges BAR1 at
   every boot, before the NVIDIA driver loads, through the card's frame-buffer size override in PCI config space
   (`0x610`). Nothing is flashed, a boot without it returns the stock window, and it needs only Above 4G Decoding. A
-  Pascal or Maxwell card has no such override and stays at 256 MB; a Tesla V100 already has 32 GiB.
+  Pascal or Maxwell card has no such override and stays at 256 MB; a Tesla V100 already has 32 GiB. The tool picks
+  the route per card: in that outside report two RTX 3090s of the same model took different ones, one resized only
+  (its capability already listed 32 GiB), the other through `0x610`.
 
 geforce-bar1-resize is a fork of [noon-at-cgn's](https://github.com/noon-at-cgn/geforce-bar1-resize). Its code was
 reviewed (no network access, no writes outside its documented files; its optional "layout" kernel module stays unused
