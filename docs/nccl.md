@@ -57,7 +57,7 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 - **A pair CUDA cannot connect.** If CUDA already offers peer access between all your cards (the P2P guide's patched
   driver, or its patched copy of `libcuda` for two generations), NCCL's own P2P transport comes before this fork's and
   the fork changes nothing: use stock NCCL. An outside report with P2P on, an RTX 3060 + RTX 2070
-  ([#1](https://github.com/Cinderella-Man/drmshare/issues/1)), got `via P2P/direct pointer` from the fork, as stock
+  ([P2P guide #6](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/6)), got `via P2P/direct pointer` from the fork, as stock
   NCCL gives. Without `NCCL_DRMSHARE_TRANSPORT=1` (step 3) the fork is stock NCCL anyway.
 - **DRMShare working on your pair**: its `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, and its copy test passing
   ([volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card, [dmabuf-615.md](dmabuf-615.md) for Turing and newer).
