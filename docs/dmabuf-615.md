@@ -6,7 +6,8 @@ driver source, lets Vulkan on one card import the other card's video memory thro
 copies straight into the other's memory. Tested on an RTX 2060 + RTX 3060, a pair CUDA refuses because the two cards are of different
 generations. No patched driver and no patched `libcuda` are involved.
 
-This is **not CUDA P2P**: only Vulkan programs can use it, and CUDA, NCCL, PyTorch and vLLM still see no peer access
+This is **not CUDA P2P**: CUDA itself still sees no peer access. Vulkan programs can use it, and so can NCCL programs
+(llama.cpp's CUDA backend, PyTorch DDP, vLLM) through the [NCCL fork](nccl.md)
 ([what this is, and what it is not](volta-dmabuf.md#what-this-is-and-what-it-is-not)).
 
 | RTX 2060 (chipset slot, PCIe 3.0 x4) + RTX 3060 (PCIe 4.0 x16), driver 615 | Through system memory (CUDA's `cudaMemcpyPeer`) | **Memory sharing** |
