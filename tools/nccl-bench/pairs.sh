@@ -22,7 +22,7 @@ for g in "$@"; do
   done
   echo "-- what the fork chose:"
   cat "$R/$tag-auto-$gn-P-r1".nccl.* 2>/dev/null \
-    | grep -o -E "DRMShare: rank [0-9]+ .* and rank [0-9]+ [^,]*, (both ways at once: .*|write mode .*)|pulls from rank [0-9]+" \
+    | grep -o -E "DRMShare: rank [0-9]+ .* and rank [0-9]+ [^,]*, (both ways at once: .*|write mode .*)|DRMShare: rank [0-9]+: (read|write) mode on every pair[^(]*|pulls from rank [0-9]+" \
     | sed -E 's/ \(each [^)]*\)//' | sort | uniq -c
 done
 python3 "$H/summarize.py" "$R" "$tag" 1048576,4194304,16777216,67108864,268435456

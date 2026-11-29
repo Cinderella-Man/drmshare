@@ -683,7 +683,8 @@ def main():
             'p2p': 'CUDA P2P (stock NCCL through VRAM)',
             'p2p-580': 'CUDA P2P on NVIDIA\'s driver 580 (two cards of one older generation)',
             'drm': 'DRMShare + the NCCL fork, card to card' + (
-                ' (the fork will time both directions and most likely read across: both cards on CPU lanes)'
+                ' (the fork will time both directions and most likely read across: both cards on CPU lanes;'
+                ' in a job with a card behind a chipset every pair writes)'
                 if p.link == 'cpu' else ' (write mode: a card is behind a chipset or switch)'),
             'ram': 'plain NCCL through system RAM' + (
                 ': the data did not arrive, so neither P2P nor DRMShare between these two' if bad else
@@ -827,7 +828,8 @@ def main():
             print('            export LD_PRELOAD=<fork>/build/lib/libnccl.so.2   # PyTorch and vLLM bring their own NCCL')
             print('            export VLLM_NCCL_SO_PATH=$LD_PRELOAD                # vLLM only')
             print('  The fork checks every pair before using it (a pair that fails goes through system RAM) and picks '
-                  'read or write mode per pair by itself; NCCL_DEBUG=INFO says "via DRM" and what each pair chose.')
+                  'read or write mode by itself (read mode only when every pair of the job\'s cards reads faster); '
+                  'NCCL_DEBUG=INFO says "via DRM" and what it chose.')
         for p in pairs:
             if p.route == 'p2p-580':
                 print(f'  {p.a.label} + {p.b.label} ({p.a.arch}): CUDA P2P on NVIDIA\'s 580 with the IOMMU in '

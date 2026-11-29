@@ -132,7 +132,7 @@ every card whose bus id contains it, so use a part only one card's bus id has (`
 one direction. Both reading through the chipset is slow as well (0.89 GB/s above); between two cards on CPU lanes, both
 reading ran clean and faster than writing in its one run. Save your work before trying a new layout.
 
-The fork's own choice of read mode (since 2026-11-29, [nccl.md](nccl.md#read-or-write-mode-chosen-per-pair)) never
+The fork's own choice of read mode (since 2026-11-29, [nccl.md](nccl.md#read-or-write-mode-chosen-by-the-fork)) never
 reads through a chipset: it times reads only between two cards that both sit directly on CPU root ports, and keeps
 every pair with a chipset card in write mode. Since then both cards reading ran on such pairs in 59 test runs and in
 the training and vLLM runs of nccl.md (a Tesla V100 + RTX 3090 on two ports of one split slot, two RTX 3090s on an
