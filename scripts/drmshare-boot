@@ -479,7 +479,7 @@ cmd_check() {
     elif initramfs_has_nvidia "$k"; then fail "the initramfs of $k carries the NVIDIA driver: the stock nvidia-drm loads from it, before the boot check. Leave it out:"; echo "$OMIT_HELP $k"
     else pass "the initramfs of $k does not carry the NVIDIA driver"; fi
   fi
-  owned_by_p2p "$ms" && warn "the P2P guide's boot install owns the driver for $k (DRMShare together with it was never tested)"
+  owned_by_p2p "$ms" && warn "the P2P guide's boot install owns the driver for $k (DRMShare together with it was tested only loaded by hand, never as two boot installs)"
   for k2 in $(kernels); do
     [ "$k2" = "$k" ] && continue
     stock_modeset "$k2" >/dev/null || { info "kernel $k2: no NVIDIA driver"; continue; }

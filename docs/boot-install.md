@@ -83,7 +83,8 @@ out of the initramfs (below), because a driver loaded from the initramfs comes b
   path was not tested.
 - **Not together with the P2P guide's boot install** (`p2p-install.sh`): the tool refuses when the guide's patched
   modules own the driver for the kernel, as the guide's own install refuses a later override of its modules. DRMShare
-  with the patched driver was never tested.
+  with the patched driver was tested only loaded by hand, never as two boot installs
+  ([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)).
 
 ## Install
 

@@ -777,7 +777,10 @@ def main():
             if arch in ('Ada', 'Hopper'):
                 print(f'  {arch}: see the P2P guide\'s table for these cards (RTX 40: P2P opt-in per card).')
         print('  then stock NCCL, through VRAM: PyTorch\'s and vLLM\'s own NCCL use P2P by themselves '
-              '(NCCL_DEBUG=INFO says "via P2P").' + (' On an Intel CPU set NCCL_P2P_LEVEL=PHB.' if intel else ''))
+              '(NCCL_DEBUG=INFO says "via P2P").' + (' On an Intel CPU set NCCL_P2P_LEVEL=PHB.' if intel else
+                                                   ' With three or more cards on an AMD CPU set NCCL_P2P_LEVEL=PHB '
+                                                   '(one socket; SYS across sockets), or NCCL stays in host memory.'
+                                                   if len(gpus) >= 3 else ''))
         if len(gpus) > 1 and all(g.place == 'cpu' for g in gpus):
             print('  with every card on CPU lanes, also export NCCL_P2P_READ_ENABLE=1: each card reads from the other '
                   'instead of writing into it (two RTX 3090s on an AMD X570: prompts and training about 6 % faster, '

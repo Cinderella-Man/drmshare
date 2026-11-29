@@ -482,8 +482,10 @@ With `NCCL_DRMSHARE_OVER_P2P=auto`, the default:
   `CUDA P2P works too; the large lane tries DRMShare first (NCCL_DRMSHARE_OVER_P2P=auto), the small lane takes P2P`,
   and the connection lines say `via DRM` and `via P2P/CUMEM`.
 - **In write mode** (a card behind a chipset in the job): both lanes take P2P where NCCL offers it. DRMShare's write
-  mode only matched P2P. (With three or more cards on an AMD CPU, NCCL offers P2P only with `NCCL_P2P_LEVEL`, so
-  without it DRMShare still takes those connections, in write mode, as on a machine without P2P.)
+  mode only matched P2P. (With three or more cards on an AMD CPU, NCCL offers P2P only with `NCCL_P2P_LEVEL`: `PHB`
+  on one socket, `SYS` across sockets (`SYS` checked on the X570, `PHB` in an outside report on a single-socket EPYC
+  7302 with three RTX 3090s, the same speed). Without it DRMShare still takes those connections, in write mode, as on a
+  machine without P2P.)
 - `NCCL_DRMSHARE_OVER_P2P=0`: P2P first everywhere (DRMShare only where CUDA refuses a pair, as before); `=1`:
   DRMShare first on every pair its check passes, read or write mode (for measuring). Set it the same on every rank; two
   ranks whose settings differ keep P2P between them, with a warning.
