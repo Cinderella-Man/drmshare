@@ -297,8 +297,9 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
 
 - **One process per card, volta-forever only in the V100's: [tools/vllm-volta](../tools/vllm-volta) starts them.**
   Version 0.1.6 breaks cuBLAS in any process that runs on a newer card (`CUBLAS_STATUS_INTERNAL_ERROR`, also with the
-  RTX 3090 alone in the process: the machine code cuBLAS loads for the newer card is replaced by code for the V100), so
-  vLLM's own start, one environment for all its workers, fails. The launcher starts a process per card, each seeing
+  RTX 3090 alone in the process: the machine code cuBLAS loads for the newer card is replaced by code for the V100;
+  reported with a fix, [nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27)), so vLLM's own
+  start, one environment for all its workers, fails. The launcher starts a process per card, each seeing
   only its own card, the V100's through volta-forever, every one with the same NCCL:
 
   ```bash

@@ -6,8 +6,9 @@
 #
 # vLLM's own builds have no code for a Tesla V100; volta-forever (https://github.com/nbald/volta-forever) runs them
 # on one. Its release v0.1.6 breaks cuBLAS in any process that runs on a newer card (also when that card is alone in
-# the process), so a machine with a V100 and a newer card needs a process per card, each with its own environment:
-# the V100's through volta-forever, the others natively. This script starts them:
+# the process; https://github.com/nbald/volta-forever/issues/27), so a machine with a V100 and a newer card needs a
+# process per card, each with its own environment: the V100's through volta-forever, the others natively. This
+# script starts them:
 #
 #   - each process sees only its own GPU (CUDA_VISIBLE_DEVICES, numbers as nvidia-smi counts them);
 #   - the Volta cards' processes run through volta-forever's `vf`, the others natively;
