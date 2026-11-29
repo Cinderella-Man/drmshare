@@ -512,6 +512,7 @@ def main():
                       f'{"s" if len(turing) > 1 else ""} (GPU {", ".join(str(g.index) for g in turing)}): '
                       f'DRMShare\'s scripts/gpu-usbc-off removes the USB-C functions that block the resize' +
                       (f'; still present on GPU {", ".join(str(g.index) for g in usb)}' if usb else ''))
+            print('  ' + iommu_line + f' ({DRMSHARE}/blob/main/docs/machine-setup.md, step 2)')
             page = 'volta-dmabuf.md' if old else 'dmabuf-615.md'
             drv_ok = (not open_modules and gpus[0].driver.startswith('580')) if old else None
             print(f'  {mark(drmshare)} DRMShare: one nvidia-drm option, peer_vidmem_dmabuf=1, on NVIDIA\'s ' +

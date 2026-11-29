@@ -11,6 +11,15 @@ The commands on these pages run from this repository, cloned to `~/drmshare`:
 git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
 ```
 
+**Which setup fits your cards, and what is done already:** [`which-setup.py`](../tools/which-setup.py) reads each
+card's generation, slot, BAR1, the IOMMU, the driver and DRMShare's option, names the setup for each pair (CUDA P2P
+where it is possible, DRMShare and its NCCL fork where it is not, system RAM between two cards behind one chipset) and
+marks each step on this page and the next ones done or to do. It changes nothing; run it now and after each step.
+
+```bash
+python3 ~/drmshare/tools/which-setup.py
+```
+
 ## 1. BIOS
 
 The names differ between board makers; the test rig's MSI names are given where they differ.
