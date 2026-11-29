@@ -778,6 +778,14 @@ def main():
                 print(f'  {arch}: see the P2P guide\'s table for these cards (RTX 40: P2P opt-in per card).')
         print('  then stock NCCL, through VRAM: PyTorch\'s and vLLM\'s own NCCL use P2P by themselves '
               '(NCCL_DEBUG=INFO says "via P2P").' + (' On an Intel CPU set NCCL_P2P_LEVEL=PHB.' if intel else ''))
+        if len(gpus) > 1 and all(g.place == 'cpu' for g in gpus):
+            print('  with every card on CPU lanes, also export NCCL_P2P_READ_ENABLE=1: each card reads from the other '
+                  'instead of writing into it (two RTX 3090s on an AMD X570: prompts and training about 6 % faster, '
+                  'large all-reduces +19 %)' + ('; measured on AMD only, so compare with and without on this Intel '
+                                                'board' if intel else ''))
+        elif len(gpus) > 1:
+            print('  leave NCCL_P2P_READ_ENABLE off on this machine: with a card behind a chipset or switch in the job '
+                  'it made large all-reduces 43 % slower (it applies to every pair)')
     else:
         why = ('a Volta, Pascal or Maxwell card next to a newer one: those need NVIDIA\'s closed driver, which the '
                'P2P patch cannot change' if old else

@@ -58,7 +58,10 @@ of `libcuda`): [the P2P guide's issues](https://github.com/Cinderella-Man/how-to
 One picture for running one LLM across several cards (llama.cpp, vLLM) and for training (PyTorch DDP): the same
 questions, the results of each side by side at the bottom. Answer the questions from the top; the first YES names the
 fastest setup. CUDA P2P where it is possible, DRMShare with the
-NCCL fork where it is not, plain NCCL through system RAM where neither works. Source and numbers:
+NCCL fork where it is not, plain NCCL through system RAM where neither works. With P2P and every card on CPU lanes,
+stock NCCL gets faster with `NCCL_P2P_READ_ENABLE=1` (each card reads from the other instead of writing: about 6 % on
+two RTX 3090s; with a card behind the chipset leave it off,
+[with real CUDA P2P too](docs/nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)). Source and numbers:
 [docs/assets/which-setup](docs/assets/which-setup) (`gen.py`) and [docs/nccl.md](docs/nccl.md).
 
 [![Running or training LLMs on two or more NVIDIA GPUs: which setup?](docs/assets/which-setup/which-setup.png)](docs/assets/which-setup/which-setup.png)
