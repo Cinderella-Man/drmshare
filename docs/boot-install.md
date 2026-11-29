@@ -10,7 +10,7 @@ goes back to it by itself whenever DRMShare's module would not fit.
 For NVIDIA's closed driver 580 (Tesla V100, Pascal, Maxwell) and Ubuntu's open 595 and 615 (Turing and newer), the
 same command. Tested on 2026-11-29: with four reboots on the closed 580 (a Tesla V100 + RTX 3090 + RTX 2060, Ubuntu
 26.04, DKMS), and on Ubuntu's open 615 without a reboot (three RTX 3090s: installed, then the module loaded through
-`modprobe` as udev loads it at boot). Experimental, like the rest of DRMShare.
+`modprobe` as udev loads it at boot).
 
 ## What it does
 

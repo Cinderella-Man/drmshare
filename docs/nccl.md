@@ -1,6 +1,6 @@
 # NCCL with memory sharing: an NCCL fork for pairs CUDA cannot connect
 
-> **EXPERIMENTAL.** On a Tesla V100 (in a PCIe 3.0 x4 chipset slot) + RTX 3090 (PCIe 4.0 x16) this fork moves large
+> On a Tesla V100 (in a PCIe 3.0 x4 chipset slot) + RTX 3090 (PCIe 4.0 x16) this fork moves large
 > all-reduces **44 % faster** than NCCL does through host RAM and makes plain llama.cpp **29 % faster** on prompts. Most
 > of llama.cpp's gain on this pair comes from llama.cpp itself, on stock NCCL (the
 > [P2P guide's llama.cpp section](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus#llamacpp-build-it-with-nccl)):

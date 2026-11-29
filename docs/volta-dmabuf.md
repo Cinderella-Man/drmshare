@@ -1,4 +1,4 @@
-# Volta + Ampere: memory sharing between a Tesla V100 and an RTX 3090, experimental
+# Volta + Ampere: memory sharing between a Tesla V100 and an RTX 3090
 
 A Tesla V100 cannot run on the [P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus)'s patched driver, and NVIDIA's own driver refuses P2P between a V100 and a GeForce
 card (`nvidia-smi topo -p2p` says `NS`). This page shares video memory between the two cards instead: one GPU's memory
@@ -21,7 +21,7 @@ reachable from **Vulkan** only. CUDA programs (NCCL, PyTorch, vLLM) cannot use i
 change its tensor-parallel mode exchanges each layer's results straight between the two cards
 ([V6](#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory)).
 
-**Experimental.** Verified on 2026-11-24 on two machines, one driver version (580.178.04). Run the checks on your own
+Verified on 2026-11-24 on two machines, one driver version (580.178.04). Run the checks on your own
 cards. The changed module is loaded by hand and gone after a reboot, or installed for every boot with
 [`scripts/drmshare-boot`](boot-install.md) (tested with reboots on the V100 + RTX 3090).
 
@@ -36,7 +36,7 @@ writes into (or reads from) the first card's memory over PCIe, without a stop in
 - `nvidia-smi topo -p2p r` still says `NS` for the pair, and `cudaDeviceCanAccessPeer` still says 0.
 - CUDA, NCCL, PyTorch and vLLM do not see the shared memory and keep going through system RAM. Only Vulkan programs
   written for it use it: this page's test program and the changed llama.cpp in [V6](#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory),
-  and, experimentally, CUDA programs that talk through an NCCL fork whose transport moves data with Vulkan's copy
+  and CUDA programs that talk through an NCCL fork whose transport moves data with Vulkan's copy
   engines ([nccl.md](nccl.md)).
 - It is not the GeForce P2P patch of the P2P guide either: different driver (NVIDIA's closed 580), different
   mechanism.

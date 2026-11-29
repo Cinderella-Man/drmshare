@@ -1,4 +1,4 @@
-# Memory sharing on driver 615: an RTX 2060 and an RTX 3060, experimental
+# Memory sharing on driver 615: an RTX 2060 and an RTX 3060
 
 The memory sharing of [volta-dmabuf.md](volta-dmabuf.md) also works on driver 615, the driver of the [P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus), for the cards that driver
 supports (Turing and newer). One opt-in option in `nvidia-drm` (**DRMShare**), built from Ubuntu's own copy of the
@@ -20,7 +20,7 @@ This is **not CUDA P2P**: CUDA itself still sees no peer access. Vulkan programs
 The same speeds as [route 2 of mixed-generations.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/mixed-generations.md) (writes through the other card's memory
 window with the P2P guide's patched driver, 2.93 / 3.28 GB/s): the same PCIe path, here on NVIDIA's stock driver.
 
-**Experimental.** Verified on 2026-11-24 on one pair (Ubuntu's 615.71.09 open packages; the same pair also on 580 and
+Verified on 2026-11-24 on one pair (Ubuntu's 615.71.09 open packages; the same pair also on 580 and
 595, see [dmabuf-drivers.md](dmabuf-drivers.md) for every driver version), and with llama.cpp on 2026-11-25 (D4). The changed module is loaded by hand and gone
 after a reboot, or installed for every boot with [`scripts/drmshare-boot`](boot-install.md) (on 615: installed and
 loaded through `modprobe` without a reboot; the reboot itself was tested on the closed 580).
