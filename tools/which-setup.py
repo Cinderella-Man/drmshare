@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""which-setup: which multi-GPU setup fits the NVIDIA cards in this machine.
+"""which-setup: which multi-GPU setup fits the NVIDIA cards in this machine, and what is left to install.
 
 The same questions as the which-setup pictures (CUDA P2P, DRMShare with its NCCL fork, or plain NCCL through system
-RAM), answered from the machine itself: each card's generation, where it sits on PCIe (CPU lanes, the chipset, a
-switch), its BAR1 window, the IOMMU, the driver, what CUDA offers between each pair right now and whether DRMShare's
-option is loaded. Then the setup that fits, step by step, with what is already done.
+RAM), answered from the machine itself: every NVIDIA card on the PCI bus (also those the driver does not run), each
+card's generation, where it sits on PCIe (CPU lanes, the chipset, a switch), its BAR1 window, the IOMMU, the driver
+branch and its kernel modules, the CUDA toolkits installed, PyTorch, what CUDA offers between each pair right now and
+whether DRMShare's option is loaded. Then the setup that fits, step by step, with what is already done, and the
+commands (Ubuntu's) for what is left. It prints the commands; it never runs them.
 
-  python3 which-setup.py           looks only: changes nothing, copies nothing
-  python3 which-setup.py --test    also copies 64 MiB each way between every pair CUDA offers P2P for (one direction at
-                                   a time, as CUDA's own bandwidth test does) and checks every byte: CUDA saying "OK"
-                                   is not proof that the data arrives
+  python3 which-setup.py                            looks only: changes nothing, installs nothing
+  python3 which-setup.py --python ~/venv/bin/python  also checks the PyTorch (and vLLM) in that Python; repeatable
+  python3 which-setup.py --test                     also copies 64 MiB each way between every pair CUDA offers P2P
+                                                    for (one direction at a time, as CUDA's own bandwidth test does)
+                                                    and checks every byte: CUDA saying "OK" is not proof
 
-Linux, Python 3.8 or newer, nothing to install. Needs NVIDIA's driver loaded (nvidia-smi); CUDA's answers come from
-the driver's libcuda.so.1, no CUDA toolkit needed. GPU numbers are nvidia-smi's (PCI order); set
-CUDA_DEVICE_ORDER=PCI_BUS_ID to get the same numbers in CUDA programs.
+Linux, Python 3.8 or newer, nothing to install. CUDA's answers come from the driver's libcuda.so.1, no CUDA toolkit
+needed. GPU numbers are nvidia-smi's (PCI order); set CUDA_DEVICE_ORDER=PCI_BUS_ID to get the same numbers in CUDA
+programs.
 
 From https://github.com/Cinderella-Man/drmshare and https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus
 (the same file in both).
@@ -21,17 +24,33 @@ From https://github.com/Cinderella-Man/drmshare and https://github.com/Cinderell
 import argparse
 import ctypes
 import glob
+import importlib.util
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
 P2P_GUIDE = 'https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus'
 DRMSHARE = 'https://github.com/Cinderella-Man/drmshare'
-OLD = ('Maxwell', 'Pascal', 'Volta')  # NVIDIA's closed driver only (its 580 branch is their last)
+OLD = ('Maxwell', 'Pascal', 'Volta')  # NVIDIA's closed driver only; its 580 branch is their last
 BDF = re.compile(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
 GT_S = {'2.5': '1.0', '5.0': '2.0', '8.0': '3.0', '16.0': '4.0', '32.0': '5.0', '64.0': '6.0'}
+CHIPS = (('GM', 'Maxwell'), ('GP', 'Pascal'), ('GV', 'Volta'), ('TU', 'Turing'), ('GA', 'Ampere'), ('AD', 'Ada'),
+         ('GH', 'Hopper'), ('GB', 'Blackwell'))
+DEVICE_IDS = ((0x1340, 0x143f, 'Maxwell'), (0x17c0, 0x17ff, 'Maxwell'), (0x15f0, 0x15ff, 'Pascal'),
+              (0x1b00, 0x1d3f, 'Pascal'), (0x1d80, 0x1dbf, 'Volta'), (0x1e00, 0x1fff, 'Turing'),
+              (0x2180, 0x21ff, 'Turing'), (0x20b0, 0x20ff, 'Ampere'), (0x2200, 0x22ff, 'Ampere'),
+              (0x2300, 0x233f, 'Hopper'), (0x2400, 0x25ff, 'Ampere'), (0x2680, 0x28ff, 'Ada'),
+              (0x2900, 0x2fff, 'Blackwell'))
+# The lowest compute capability of each generation, for cards the driver does not run (CUDA cannot tell theirs).
+ARCH_CC = {'Maxwell': (5, 0), 'Pascal': (6, 0), 'Volta': (7, 0), 'Turing': (7, 5), 'Ampere': (8, 0), 'Ada': (8, 9),
+           'Hopper': (9, 0), 'Blackwell': (12, 0)}
+# The oldest CUDA toolkit that builds for each generation, and the first that cannot.
+CUDA_FROM = {'Ampere': (11, 1), 'Ada': (11, 8), 'Hopper': (11, 8), 'Blackwell': (12, 8)}
+CUDA_UNTIL = {'Maxwell': (13, 0), 'Pascal': (13, 0), 'Volta': (13, 0)}
 
 
 # ---------------------------------------------------------------------------------------------------------- reading
@@ -64,11 +83,16 @@ def mib(n):
     return f'{n // (1 << 30)} GiB' if n >= 1 << 30 and n % (1 << 30) == 0 else f'{n // (1 << 20)} MiB'
 
 
-def run(cmd):
+def run(cmd, timeout=60):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
     except (OSError, subprocess.SubprocessError):
         return ''
+
+
+def pci_name(bdf):
+    out = run(['lspci', '-s', bdf])
+    return out.split(': ', 1)[1].strip() if ': ' in out else ''
 
 
 class Gpu:
@@ -83,19 +107,43 @@ def read_gpus():
     gpus = []
     for line in out.strip().splitlines():
         f = [x.strip() for x in line.split(',')]
-        if len(f) < 5:
+        if len(f) < 5 or not f[0].isdigit():
             continue
         g = Gpu()
         g.index, g.name, g.vram, g.driver = int(f[0]), f[1], int(f[3]) << 20, f[4]
         g.bdf = f[2][-12:].lower()
         g.cc = tuple(int(x) for x in f[5].split('.')) if len(f) > 5 and re.match(r'^\d+\.\d+$', f[5]) else None
+        g.listed, g.label = True, f'GPU {g.index}'
         gpus.append(g)
     return gpus
 
 
-def pci_name(bdf):
-    out = run(['lspci', '-s', bdf])
-    return out.split(': ', 1)[1].strip() if ': ' in out else ''
+def read_unlisted(listed):
+    """NVIDIA display controllers on the PCI bus that nvidia-smi does not list: the driver does not run them."""
+    out = []
+    have = {g.bdf for g in listed}
+    for d in sorted(glob.glob('/sys/bus/pci/devices/*')):
+        bdf = os.path.basename(d)
+        cls = sysread(f'{d}/class')
+        if sysread(f'{d}/vendor') != '0x10de' or not (cls.startswith('0x0300') or cls.startswith('0x0302')) \
+                or bdf in have:
+            continue
+        g = Gpu()
+        g.bdf, g.index, g.vram, g.cc, g.driver = bdf, None, 0, None, ''
+        g.listed, g.label = False, f'card {bdf[5:]}'
+        full = pci_name(bdf)
+        g.name = re.sub(r'^NVIDIA Corporation ', '', full) or f'NVIDIA device {sysread(f"{d}/device")}'
+        g.arch = ''
+        chip = re.search(r'\b(G[MPVAHB]|TU|AD)\d{2,3}', full)
+        if chip:
+            g.arch = dict(CHIPS).get(chip.group(1), '')
+        if not g.arch:
+            dev = int(sysread(f'{d}/device', '0'), 16)
+            g.arch = next((a for lo, hi, a in DEVICE_IDS if lo <= dev <= hi), 'unknown')
+        drv = os.path.realpath(f'{d}/driver') if os.path.exists(f'{d}/driver') else ''
+        g.bound = os.path.basename(drv) if drv else ''
+        out.append(g)
+    return out
 
 
 def read_pci(g):
@@ -103,7 +151,6 @@ def read_pci(g):
     comps = BDF.findall(os.path.realpath(dev))
     g.root = comps[0] if len(comps) > 1 else None
     between = comps[1:-1]
-    g.between = between
     vendor = lambda b: int(sysread(f'/sys/bus/pci/devices/{b}/vendor', '0'), 16)
     if not g.root:
         g.place, g.via = 'cpu', ''
@@ -115,14 +162,9 @@ def read_pci(g):
             g.place, g.via = 'cpu', ''
     else:
         v = vendor(between[0])
-        if v in (0x1022, 0x8086):
-            g.place = 'chipset'
-        elif v == 0x1b21:
-            g.place = 'asmedia'
-        else:
-            g.place = 'switch'
+        g.place = 'chipset' if v in (0x1022, 0x8086) else 'asmedia' if v == 0x1b21 else 'switch'
         g.via = pci_name(between[0]) or f'bridge {between[0]} (vendor {v:04x})'
-    g.group = (g.root, between[0]) if between else (g.root, g.bdf) if g.place == 'chipset' else None
+    g.group = (g.root, between[0]) if between else None
     if g.place == 'chipset' and not between:  # all of Intel's PCH root ports are one chipset
         g.group = ('intel-pch',)
     width = sysread(f'{dev}/current_link_width')
@@ -130,9 +172,8 @@ def read_pci(g):
     if len(comps) > 1:
         speeds.append(sysread(f'/sys/bus/pci/devices/{comps[-2]}/max_link_speed'))
     nums = [float(s.split()[0]) for s in speeds if s and s[0].isdigit()]
-    top = f'{min(nums):g}' if nums else ''
-    top = {'2.5': '2.5', '5': '5.0', '8': '8.0', '16': '16.0', '32': '32.0', '64': '64.0'}.get(top, top)
-    g.link = (f'PCIe {GT_S.get(top, "?")} x{width}' if top and width else '')
+    top = f'{min(nums):.1f}' if nums else ''
+    g.link = f'PCIe {GT_S.get(top, "?")} x{width}' if top and width else ''
     res = sysread(f'{dev}/resource').splitlines()
     g.bar1 = 0
     if len(res) > 1:
@@ -141,26 +182,20 @@ def read_pci(g):
     t = sysread(f'{dev}/iommu_group/type')
     g.iommu = 'off' if not os.path.exists(f'{dev}/iommu_group') else ('passthrough' if t == 'identity' else
                                                                      f'translated ({t or "DMA"})')
-    bus_dev = g.bdf[:-1]
     g.usbc = []
-    for s in sorted(glob.glob(f'/sys/bus/pci/devices/{bus_dev}[1-7]')):
+    for s in sorted(glob.glob(f'/sys/bus/pci/devices/{g.bdf[:-1]}[1-7]')):
         cls = sysread(f'{s}/class')
         if sysread(f'{s}/vendor') == '0x10de' and (cls.startswith('0x0c03') or cls.startswith('0x0c80')):
             g.usbc.append(os.path.basename(s))
     g.geforce = bool(re.search(r'GeForce|TITAN', g.name, re.I))
-
-
-def read_render_nodes(gpus):
-    for g in gpus:
-        g.render = None
+    g.render = None
     for r in glob.glob('/sys/class/drm/renderD*'):
         b = BDF.findall(os.path.realpath(f'{r}/device'))
-        for g in gpus:
-            if b and b[-1] == g.bdf:
-                g.render = os.access(f'/dev/dri/{os.path.basename(r)}', os.R_OK | os.W_OK)
+        if b and b[-1] == g.bdf:
+            g.render = os.access(f'/dev/dri/{os.path.basename(r)}', os.R_OK | os.W_OK)
 
 
-def topo_p2p(gpus):
+def topo_p2p():
     """nvidia-smi's own answer per pair: OK, NS (not supported), CNS (chipset), GNS (GPU), TNS (topology)."""
     m = {}
     for kind in ('r', 'w'):
@@ -190,6 +225,64 @@ def find_fork():
     return ''
 
 
+def find_toolkits():
+    """Every nvcc found: on PATH, Ubuntu's /usr/bin/nvcc, NVIDIA's /usr/local/cuda*; (version, path)."""
+    paths = [shutil.which('nvcc') or '', '/usr/bin/nvcc'] + sorted(glob.glob('/usr/local/cuda*/bin/nvcc'))
+    seen, out = set(), []
+    for p in paths:
+        if not p or not os.path.exists(p) or os.path.realpath(p) in seen:
+            continue
+        seen.add(os.path.realpath(p))
+        m = re.search(r'release (\d+)\.(\d+)', run([p, '--version']))
+        if m:
+            out.append(((int(m.group(1)), int(m.group(2))), p))
+    return out
+
+
+TORCH_PROBE = r'''
+import json, importlib.metadata as md
+out = {}
+try:
+    import torch
+    out['torch'] = torch.__version__
+    out['cuda'] = torch.version.cuda
+    f = getattr(torch._C, '_cuda_getArchFlags', None)
+    out['arch'] = (f() or '').split() if f else []
+    try:
+        out['available'] = torch.cuda.is_available()
+    except Exception:
+        out['available'] = False
+except Exception as e:
+    out['error'] = '%s: %s' % (type(e).__name__, e)
+try:
+    out['vllm'] = md.version('vllm')
+except Exception:
+    pass
+print('WHICHSETUP' + json.dumps(out))
+'''
+
+
+def probe_torch(python):
+    for line in run([python, '-c', TORCH_PROBE], timeout=300).splitlines():
+        if line.startswith('WHICHSETUP'):
+            return json.loads(line[10:])
+    return {'error': 'could not run it'}
+
+
+def arch_covered(flags, cc):
+    """Does a build with these -gencode targets run on a card of compute capability cc?"""
+    for f in flags:
+        m = re.match(r'^(sm|compute)_(\d+)(\d)$', f)
+        if not m:
+            continue
+        kind, major, minor = m.group(1), int(m.group(2)), int(m.group(3))
+        if kind == 'sm' and major == cc[0] and minor <= cc[1]:
+            return True
+        if kind == 'compute' and (major, minor) <= cc:
+            return True
+    return False
+
+
 # ------------------------------------------------------------------------------------------------------------- CUDA
 class Cuda:
     def __init__(self):
@@ -201,6 +294,11 @@ class Cuda:
             s = ctypes.c_char_p()
             self.lib.cuGetErrorName(r, ctypes.byref(s))
             raise RuntimeError(f'{what}: {s.value.decode() if s.value else r}')
+
+    def driver_cuda(self):
+        v = ctypes.c_int()
+        self.ok(self.lib.cuDriverGetVersion(ctypes.byref(v)), 'cuDriverGetVersion')
+        return (v.value // 1000, v.value % 1000 // 10)
 
     def devices(self):
         n = ctypes.c_int()
@@ -285,7 +383,7 @@ class Cuda:
                 L.cuDevicePrimaryCtxRelease_v2(d)
 
 
-# ---------------------------------------------------------------------------------------------------------- deciding
+# ---------------------------------------------------------------------------------------------------------- helpers
 def pair_link(a, b):
     """'cpu' (both on CPU root ports), 'same-chipset', 'same-switch', 'same-asmedia', or 'mixed'."""
     if a.place == 'cpu' and b.place == 'cpu':
@@ -309,55 +407,209 @@ def mark(done):
     return {True: '[done]', False: '[to do]', None: '[check]'}[done]
 
 
+def names(cards):
+    return ', '.join(g.label for g in cards)
+
+
+def ver(v):
+    return f'{v[0]}.{v[1]}'
+
+
 def main():
-    ap = argparse.ArgumentParser(description='Which multi-GPU setup fits the NVIDIA cards in this machine.')
+    ap = argparse.ArgumentParser(description='Which multi-GPU setup fits the NVIDIA cards in this machine, and what '
+                                             'is left to install.')
     ap.add_argument('--test', action='store_true', help='copy 64 MiB each way between pairs CUDA offers P2P for and '
                     'check every byte (one direction at a time)')
+    ap.add_argument('--python', action='append', default=[], metavar='PYTHON',
+                    help='a Python (e.g. ~/venv/bin/python) whose PyTorch and vLLM to check; repeatable')
     args = ap.parse_args()
 
-    gpus = read_gpus()
+    listed = read_gpus()
+    unlisted = read_unlisted(listed)
+    gpus = listed + unlisted
     if not gpus:
-        print('nvidia-smi lists no GPU: load NVIDIA\'s driver first (or install it), then run this again.')
+        print('No NVIDIA graphics card on the PCI bus.')
         return 2
     for g in gpus:
         read_pci(g)
-    read_render_nodes(gpus)
     version = sysread('/proc/driver/nvidia/version').splitlines()
-    open_modules = bool(version) and 'Open Kernel Module' in version[0]
+    loaded = bool(version)
+    open_modules = loaded and 'Open Kernel Module' in version[0]
+    m = re.search(r'(\d+)\.(\d+)(\.\d+)?', version[0]) if loaded else None
+    driver = m.group(0) if m else ''
+    branch = int(m.group(1)) if m else None
     drmshare = sysread('/sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf') == 'Y'
-    intel = 'GenuineIntel' in sysread('/proc/cpuinfo')[:2000]
-    topo = topo_p2p(gpus)
-    cuda, cuda_err, cudev = None, '', {}
-    try:
-        cuda = Cuda()
-        cudev = cuda.devices()
-    except (OSError, RuntimeError) as e:
-        cuda_err = str(e)
-    for g in gpus:
+    cpuinfo = sysread('/proc/cpuinfo')[:2000]
+    intel = 'GenuineIntel' in cpuinfo
+    ubuntu = 'ubuntu' in sysread('/etc/os-release').lower()
+    topo = topo_p2p() if listed else {}
+    cuda, cuda_err, cudev, drv_cuda = None, '', {}, None
+    if listed:
+        try:
+            cuda = Cuda()
+            cudev = cuda.devices()
+            drv_cuda = cuda.driver_cuda()
+        except (OSError, RuntimeError) as e:
+            cuda_err = str(e)
+    for g in listed:
         g.cudev = cudev.get(g.bdf, (None, None))[0]
         if g.cc is None:
             g.cc = cudev.get(g.bdf, (None, (0, 0)))[1]
         g.arch = arch_of(g.cc)
+    for g in unlisted:
+        g.cudev = None
 
     # ------------------------------------------------------------------------------------------------ the cards
-    print('which-setup: the NVIDIA cards in this machine and the setup that fits them\n')
-    print(f'Driver {gpus[0].driver}, NVIDIA\'s {"open" if open_modules else "closed"} kernel modules. '
-          f'DRMShare\'s option (peer_vidmem_dmabuf): {"loaded" if drmshare else "not loaded"}. '
-          f'CPU: {"Intel" if intel else "AMD" if "AuthenticAMD" in sysread("/proc/cpuinfo")[:2000] else "other"}.\n')
+    print('which-setup: the NVIDIA cards in this machine, the setup that fits them, and what is left to install\n')
+    mods = 'open' if open_modules else 'closed'
+    print((f'Driver {driver}, NVIDIA\'s {mods} kernel modules' +
+           (f' (CUDA {ver(drv_cuda)} and older)' if drv_cuda else '') if loaded else 'No NVIDIA driver loaded') +
+          f'. DRMShare\'s option (peer_vidmem_dmabuf): {"loaded" if drmshare else "not loaded"}. '
+          f'CPU: {"Intel" if intel else "AMD" if "AuthenticAMD" in cpuinfo else "other"}.\n')
     for g in gpus:
-        bar = (f'BAR1 {mib(g.bar1)}' + ('' if g.bar1 >= g.vram else ' (smaller than its memory)')) if g.bar1 else 'BAR1 ?'
-        print(f'GPU {g.index}  {g.name}  {g.arch} ({g.cc[0]}.{g.cc[1]})  {g.bdf}  {mib(g.vram)}, {bar}')
+        if g.listed:
+            bar = (f'BAR1 {mib(g.bar1)}' + ('' if g.bar1 >= g.vram else ' (smaller than its memory)')) if g.bar1 \
+                else 'BAR1 ?'
+            print(f'{g.label}  {g.name}  {g.arch} ({g.cc[0]}.{g.cc[1]})  {g.bdf}  {mib(g.vram)}, {bar}')
+        else:
+            print(f'{g.label}  {g.name}  {g.arch}  {g.bdf}  NOT RUNNING: the NVIDIA driver does not run this card '
+                  f'(kernel driver: {g.bound or "none"})' + (f', BAR1 {mib(g.bar1)}' if g.bar1 else ''))
         extra = f'; USB-C functions present: {", ".join(g.usbc)}' if g.usbc else ''
         print(f'       {where(g)}{", " + g.link if g.link else ""}; IOMMU {g.iommu}{extra}')
-    if len(gpus) < 2:
-        print('\nOne GPU: nothing to share between cards. With two or more, run this again.')
-        return 0
     if cuda_err:
         print(f'\nCUDA could not be asked ({cuda_err}): the "CUDA P2P now" answers below are unknown.')
 
-    # ------------------------------------------------------------------------------------------------ the pairs
     gens = {g.arch for g in gpus}
-    old = [a for a in gens if a in OLD]
+    old = sorted(a for a in gens if a in OLD)
+    cmds = []  # (title, lines) printed at the end
+
+    # ------------------------------------------------------------------------------------------------ software
+    print('\nDriver and software')
+    if old and 'Blackwell' in gens:
+        print(f'  [!] No NVIDIA driver runs these cards together: {"/".join(old)} cards need the closed kernel '
+              f'modules (580 is their last branch), Blackwell cards need the open ones. Split them over two machines.')
+    if old:
+        ok = loaded and not open_modules and branch == 580
+        why = ('no NVIDIA driver is loaded' if not loaded else
+               'the open modules do not run them' if open_modules else
+               f'branch {branch} no longer runs them' if branch and branch > 580 else
+               f'branch {branch} is older than the tested 580' if branch and branch < 580 else '')
+        print(f'  {mark(ok)} NVIDIA\'s driver 580 with its closed kernel modules: the last branch for '
+              f'{"/".join(old)} cards ({names([g for g in gpus if g.arch in OLD])})' + ('' if ok else f'; {why}'))
+        if not ok:
+            lines = []
+            if loaded and branch and branch != 580:
+                lines += [f'# from DRMShare\'s docs/volta-dmabuf.md: driver {branch} out, the closed 580 in',
+                          f'apt-mark showhold > ~/holds-before-580.txt',
+                          f'sudo apt-mark unhold $(cat ~/holds-before-580.txt)',
+                          f'sudo apt purge $(dpkg -l | awk \'/^(ii|hi)/ && /-{branch}/ {{print $2}}\')']
+            elif open_modules:
+                lines += ['# the open 580 modules out first: sudo apt purge the nvidia-*-580-open packages']
+            lines += ['sudo apt install nvidia-driver-580 nvidia-kernel-source-580',
+                      'sudo apt-mark hold $(dpkg -l | awk \'/^(ii|hi)/ && /-580/ {print $2}\')',
+                      'sudo reboot']
+            cmds.append(('NVIDIA\'s closed driver 580 (not -open; Ubuntu\'s installer picks 595-open)', lines))
+    elif 'Blackwell' in gens and loaded and not open_modules:
+        print('  [to do] the open kernel modules: NVIDIA\'s closed modules do not run Blackwell cards')
+    elif loaded:
+        print(f'  [done] driver {driver} ({mods} modules) runs every card')
+    else:
+        print('  [to do] NVIDIA\'s driver: none is loaded')
+    for g in unlisted:
+        if g.arch in OLD and old and (open_modules or (branch or 0) > 580):
+            continue  # said above
+        reason = {'nouveau': 'nouveau (the kernel\'s own driver) holds it: NVIDIA\'s driver is not installed or '
+                             'not loaded', 'vfio-pci': 'it is given to a virtual machine (vfio-pci)'}.get(
+            g.bound, 'NVIDIA\'s driver did not take it: see `sudo dmesg | grep -i nvrm`')
+        print(f'  [to do] {g.label} ({g.name}) is not running: {reason}')
+
+    toolkits = find_toolkits()
+    needs = [g for g in gpus if g.arch in CUDA_FROM or g.arch in CUDA_UNTIL]
+
+    def tk_fits(v):
+        bad = [g for g in gpus if (g.arch in CUDA_FROM and v < CUDA_FROM[g.arch]) or
+               (g.arch in CUDA_UNTIL and v >= CUDA_UNTIL[g.arch])]
+        too_new = drv_cuda is not None and v[0] > drv_cuda[0]
+        return bad, too_new
+
+    good = []
+    for v, p in toolkits:
+        bad, too_new = tk_fits(v)
+        if not bad and not too_new:
+            good.append((v, p))
+    if not toolkits:
+        print('  [check] CUDA toolkit: none found (needed only to build: the NCCL fork, llama.cpp, test programs)')
+    else:
+        print(f'  {mark(bool(good))} CUDA toolkit, to build for these cards:')
+        for v, p in toolkits:
+            bad, too_new = tk_fits(v)
+            what = []
+            if bad:
+                arches = sorted({g.arch for g in bad})
+                what.append(f'cannot build for {"/".join(arches)} ({names(bad)}): ' +
+                            ('CUDA 13 dropped Maxwell, Pascal and Volta' if any(a in OLD for a in arches) else
+                             f'needs CUDA {ver(max(CUDA_FROM[a] for a in arches if a in CUDA_FROM))} or newer'))
+            if too_new:
+                what.append(f'what it builds needs a driver for CUDA {v[0]}, this one is for {ver(drv_cuda)}')
+            print(f'          CUDA {ver(v)} ({p}): ' + ('; '.join(what) if what else 'builds for every card'))
+    if not good and (toolkits or needs):
+        if old:
+            cmds.append(('a CUDA 12 toolkit (CUDA 13 cannot build for Maxwell, Pascal or Volta)',
+                         ['sudo apt install nvidia-cuda-toolkit   # Ubuntu 26.04: CUDA 12.4, as /usr/bin/nvcc']))
+        elif toolkits:
+            cmds.append(('a newer CUDA toolkit', [f'# NVIDIA\'s CUDA 13: {P2P_GUIDE}/blob/main/docs/procedure.md, step 5']))
+
+    pythons = list(args.python)
+    if importlib.util.find_spec('torch') is not None:
+        pythons.insert(0, sys.executable)
+    torch_any, torch_cmd = False, None
+    for py in pythons:
+        t = probe_torch(os.path.expanduser(py))
+        if 'error' in t:
+            print(f'  [check] PyTorch in {py}: {t["error"]}')
+            continue
+        flags = t.get('arch') or []
+        missing = [g for g in gpus if (g.cc or ARCH_CC.get(g.arch)) and
+                   not arch_covered(flags, g.cc or ARCH_CC[g.arch])]
+        tcuda = tuple(int(x) for x in (t.get('cuda') or '0.0').split('.')[:2])
+        too_new = drv_cuda is not None and tcuda[0] > drv_cuda[0]
+        ok = not missing and not too_new and bool(flags)
+        torch_any = torch_any or ok
+        what = []
+        if not flags:
+            what.append('a build without CUDA' if not t.get('cuda') else 'its kernel list could not be read')
+        if missing:
+            what.append(f'no kernels for {names(missing)} ({"/".join(sorted({g.arch for g in missing}))}): '
+                        '"no kernel image is available" at the first CUDA call on ' +
+                        ('it' if len(missing) == 1 else 'them') +
+                        ('' if len(missing) == len(gpus) else '; fine for the other cards'))
+        if too_new:
+            what.append(f'built for CUDA {t["cuda"]}, newer than this driver ({ver(drv_cuda)})')
+        print(f'  {mark(ok)} PyTorch {t["torch"]} in {py}: ' + ('; '.join(what) if what else
+                                                                'kernels for every card, runs on this driver'))
+        if t.get('vllm') and 'Volta' in gens:
+            print(f'  [!] vLLM {t["vllm"]} in {py}: vLLM 0.34 and newer cannot run on Volta (its CUDA 13 build '
+                  'dropped it); use llama.cpp or plain PyTorch with the V100')
+        if not ok and torch_cmd is None:
+            idx = 'cu126' if old else None
+            torch_cmd = (f'PyTorch for every card (the one in {py} cannot run on all of them)',
+                         ['sudo apt install python3-venv', 'python3 -m venv ~/venv',
+                          'mkdir -p ~/pip-tmp   # /tmp is in RAM on Ubuntu 26.04: too small for PyTorch',
+                          'TMPDIR=~/pip-tmp ~/venv/bin/pip install torch' +
+                          (f' --index-url https://download.pytorch.org/whl/{idx}   # its CUDA 12.6 build still '
+                           'has Maxwell, Pascal and Volta kernels' if idx else '')])
+    if torch_cmd and not torch_any:
+        cmds.append(torch_cmd)
+    if not pythons:
+        print(f'  [check] PyTorch: not in this Python ({sys.executable}); to check yours: '
+              f'--python <venv>/bin/python')
+
+    if len(gpus) < 2:
+        print('\nOne GPU: nothing to share between cards. With two or more, run this again.')
+        print_cmds(cmds, ubuntu)
+        return 0
+
+    # ------------------------------------------------------------------------------------------------ the pairs
     if gens == {'Turing', 'Ampere'}:
         box = 'p2p-mix'
     elif len(gens) == 1:
@@ -372,7 +624,7 @@ def main():
             p.a, p.b, p.link = a, b, pair_link(a, b)
             p.cuda = (cuda.can_access(a.cudev, b.cudev) and cuda.can_access(b.cudev, a.cudev)
                       if cuda and a.cudev is not None and b.cudev is not None else None)
-            t = topo.get((a.index, b.index), {})
+            t = topo.get((a.index, b.index), {}) if a.listed and b.listed else {}
             p.topo = f'read {t.get("r", "?")}, write {t.get("w", "?")}' if t else ''
             if p.link in ('same-chipset', 'same-asmedia'):
                 p.route = 'ram'
@@ -393,23 +645,21 @@ def main():
                 except RuntimeError as e:
                     p.test = str(e)
 
+    by_cudev = {g.cudev: g for g in listed}
     for p in pairs:
         a, b = p.a, p.b
-        rel = ('same generation' if a.arch == b.arch else f'{a.arch} + {b.arch}')
+        rel = 'same generation' if a.arch == b.arch else f'{a.arch} + {b.arch}'
         link = {'cpu': 'both on CPU lanes', 'same-chipset': 'both behind one chipset',
                 'same-asmedia': 'both behind one ASMedia chip', 'same-switch': 'both behind one PCIe switch',
                 'mixed': 'not both on CPU lanes'}[p.link]
         now = {True: 'yes', False: 'no', None: 'unknown'}[p.cuda]
-        print(f'GPU {a.index} + GPU {b.index}: {rel}, {link}; CUDA P2P now: {now}'
-              + (f' (nvidia-smi: {p.topo})' if p.topo else ''))
+        print(f'{a.label} + {b.label}: {rel}, {link}; CUDA P2P now: {now}' + (f' (nvidia-smi: {p.topo})' if p.topo else ''))
         if isinstance(p.test, str):
             print(f'    copy check failed to run: {p.test}')
         elif p.test:
             for (s, d), (wrong, gbs) in p.test.items():
-                src = next(g.index for g in gpus if g.cudev == s)
-                dst = next(g.index for g in gpus if g.cudev == d)
                 verdict = 'every byte right' if wrong == 0 else f'**{wrong} of {(64 << 20) // 4096} 4 KiB blocks WRONG**'
-                print(f'    copy check GPU {src} -> GPU {dst}: 64 MiB, {verdict}, {gbs:.2f} GB/s')
+                print(f'    copy check {by_cudev[s].label} -> {by_cudev[d].label}: 64 MiB, {verdict}, {gbs:.2f} GB/s')
         bad = isinstance(p.test, dict) and any(w for w, _ in p.test.values())
         if bad:
             p.route = 'ram'
@@ -428,24 +678,30 @@ def main():
         if p.route == 'drm' and old and a.arch not in OLD and b.arch not in OLD and (
                 a.arch == b.arch or {a.arch, b.arch} == {'Turing', 'Ampere'}) and a.geforce and b.geforce:
             print(f'       (alone in a machine these two could have CUDA P2P with the P2P guide\'s patched driver; '
-                  f'the {"/".join(sorted(old))} card here needs NVIDIA\'s closed driver)')
+                  f'the {"/".join(old)} card here needs NVIDIA\'s closed driver)')
 
     # ------------------------------------------------------------------------------------------------ the answer
     routes = {p.route for p in pairs}
-    print('\nYour setup')
-    bar_done = all(g.bar1 >= g.vram for g in gpus)
-    bar_line = (f'{mark(bar_done)} unlock BAR1 (each card\'s window at least as large as its memory): ' +
-                ('every card' if bar_done else ', '.join(f'GPU {g.index} has {mib(g.bar1)}' for g in gpus
-                                                        if g.bar1 < g.vram)) +
-                f' ({P2P_GUIDE}/blob/main/docs/procedure.md, geforce-bar1-resize)')
+    known = [g for g in gpus if g.listed]
+    small = [g for g in known if g.bar1 < g.vram]
     turing = [g for g in gpus if g.arch == 'Turing' and g.geforce]
     iommu_ok = all(g.iommu in ('passthrough', 'off') for g in gpus)
     iommu_line = (f'{mark(iommu_ok)} the IOMMU off or in passthrough mode (iommu=pt' +
                   (', with intel_iommu=on' if intel else '') + ')' +
-                  ('' if iommu_ok else ': ' + ', '.join(f'GPU {g.index} {g.iommu}' for g in gpus
+                  ('' if iommu_ok else ': ' + ', '.join(f'{g.label} {g.iommu}' for g in gpus
                                                        if g.iommu not in ('passthrough', 'off'))))
+    if not iommu_ok:
+        opt = 'intel_iommu=on iommu=pt' if intel else 'iommu=pt'
+        cmds.append(('the IOMMU in passthrough mode (the P2P guide, docs/procedure.md step 4)',
+                     [f'sudo sed -i \'s/^GRUB_CMDLINE_LINUX_DEFAULT="\\(.*\\)"/GRUB_CMDLINE_LINUX_DEFAULT="\\1 {opt}"/\' '
+                      '/etc/default/grub', 'sudo update-grub && sudo reboot']))
+    bar_cmd = ('a BAR1 window as large as each card\'s memory',
+               [f'# geforce-bar1-resize at every boot: {P2P_GUIDE}/blob/main/docs/procedure.md step 4b, or '
+                f'{DRMSHARE}/blob/main/docs/machine-setup.md step 3' +
+                ('; the RTX 20 cards\' USB-C functions out first (scripts/gpu-usbc-off)' if turing else '')])
     p2p_pairs = [p for p in pairs if p.route in ('p2p', 'p2p-580')]
     all_p2p_now = all(p.cuda for p in p2p_pairs) if p2p_pairs else False
+    print('\nYour setup')
 
     if box in ('p2p-mix', 'p2p-one'):
         title = 'Full CUDA P2P across two generations' if box == 'p2p-mix' else 'Full CUDA P2P'
@@ -457,7 +713,7 @@ def main():
                    else '. Run with --test to check that the data arrives.'))
         arch = next(iter(gens))
         if box == 'p2p-one' and arch in ('Pascal', 'Volta'):
-            print(f'  {mark(not open_modules and gpus[0].driver.startswith("580"))} NVIDIA\'s own driver 580 (closed '
+            print(f'  {mark(loaded and not open_modules and branch == 580)} NVIDIA\'s own driver 580 (closed '
                   f'modules): nothing to patch, it does P2P for {arch} cards')
             print('  ' + iommu_line)
             print(f'  Guide: {P2P_GUIDE}/blob/main/docs/pascal-and-volta.md')
@@ -465,32 +721,44 @@ def main():
             print('  Two Maxwell cards: NVIDIA\'s closed driver; P2P between them was not tested by these projects. '
                   'Run with --test.')
         else:
-            print('  ' + bar_line)
+            print(f'  {mark(not small)} unlock BAR1 (each card\'s window at least as large as its memory): ' +
+                  ('every card' if not small else ', '.join(f'{g.label} has {mib(g.bar1)}' for g in small)) +
+                  f' ({P2P_GUIDE}/blob/main/docs/procedure.md, step 4b)')
+            if small:
+                cmds.append(bar_cmd)
             if turing:
                 usb = [g for g in turing if g.usbc]
                 print(f'  {mark(False if usb else (True if all(g.bar1 >= g.vram for g in turing) else None))} the '
-                      f'USB-C hack for the RTX 20 card{"s" if len(turing) > 1 else ""} (GPU '
-                      f'{", ".join(str(g.index) for g in turing)}): remove the card\'s USB-C functions before the '
-                      f'resize, DRMShare\'s scripts/gpu-usbc-off ({P2P_GUIDE}/blob/main/docs/turing.md)' +
-                      (f'; still present on GPU {", ".join(str(g.index) for g in usb)}' if usb else ''))
+                      f'USB-C hack for the RTX 20 card{"s" if len(turing) > 1 else ""} ({names(turing)}): remove the '
+                      f'card\'s USB-C functions before the resize ({P2P_GUIDE}/blob/main/docs/turing.md)' +
+                      (f'; still present on {names(usb)}' if usb else ''))
             pro = not any(g.geforce for g in gpus)
             same = [p for p in pairs if p.a.arch == p.b.arch and p.route == 'p2p']
-            drv = (all(p.cuda for p in same) if same and cuda else None)
+            drv = all(p.cuda for p in same) if same and cuda else None
             if pro:
                 print(f'  {mark(drv)} NVIDIA\'s own driver often offers P2P on these cards already; if not, the P2P '
                       f'guide\'s patched driver ({P2P_GUIDE})')
+            elif arch == 'Blackwell':
+                print(f'  {mark(drv)} NVIDIA\'s own driver (open modules) for RTX 50 P2P; 16 GB cards need static BAR1 '
+                      f'({P2P_GUIDE}#which-path-is-yours)')
             else:
-                print(f'  {mark(drv)} the P2P guide\'s patched driver (open modules, 615): {P2P_GUIDE}/blob/main/'
-                      f'docs/procedure.md' + ('' if open_modules else '; NVIDIA\'s closed modules are loaded now'))
+                base = loaded and open_modules and branch == 615
+                print(f'  {mark(drv)} the P2P guide\'s patched driver, built on driver 615 with the open modules: '
+                      f'{P2P_GUIDE}/blob/main/docs/procedure.md' +
+                      ('' if drv or base else f'; driver {driver or "none"} ({mods} modules) is loaded now'))
+                if not drv and not base:
+                    cmds.append(('driver 615 with the open modules, the base of the P2P guide\'s patched driver '
+                                 '(docs/procedure.md step 3; then its steps 4-16)',
+                                 ['sudo apt install -y nvidia-driver-615-open   # not the 595-open Ubuntu recommends',
+                                  'sudo reboot']))
             if box == 'p2p-mix':
                 mixp = [p for p in pairs if p.a.arch != p.b.arch and p.route == 'p2p']
                 print(f'  {mark(all(p.cuda for p in mixp) if mixp and cuda else None)} the shim: a patched copy of '
                       f'libcuda so CUDA pairs a Turing card with an Ampere one ({P2P_GUIDE}/blob/main/docs/'
                       f'mixed-generations.md)')
             print('  ' + iommu_line)
-            if arch in ('Ada', 'Blackwell', 'Hopper'):
-                print(f'  {arch}: see the P2P guide\'s table for these cards (RTX 40: P2P opt-in per card; RTX 50: '
-                      f'NVIDIA\'s own driver, 16 GB cards need static BAR1).')
+            if arch in ('Ada', 'Hopper'):
+                print(f'  {arch}: see the P2P guide\'s table for these cards (RTX 40: P2P opt-in per card).')
         print('  then stock NCCL, through VRAM: PyTorch\'s and vLLM\'s own NCCL use P2P by themselves '
               '(NCCL_DEBUG=INFO says "via P2P").' + (' On an Intel CPU set NCCL_P2P_LEVEL=PHB.' if intel else ''))
     else:
@@ -501,32 +769,36 @@ def main():
         if 'drm' in routes:
             print('  DRMShare + the NCCL fork: each card copies straight into (or reads straight from) the other\'s '
                   'memory through a dma-buf; NCCL programs use it through the fork, a drop-in libnccl.so.2.')
-            small = [g for g in gpus if g.bar1 < g.vram]
-            print(f'  {mark(not small)} unlock BAR1 where the card allows it (each card\'s window at least as large as '
-                  f'its memory): ' + ('every card' if not small else ', '.join(f'GPU {g.index} has {mib(g.bar1)}'
-                                                                           for g in small)) +
+            print(f'  {mark(not small and not unlisted)} unlock BAR1 where the card allows it (each card\'s window at '
+                  f'least as large as its memory): ' +
+                  ('every card' if not small and not unlisted else ', '.join(
+                      [f'{g.label} has {mib(g.bar1)}' for g in small] + [f'{g.label} unknown (not running)'
+                                                                         for g in unlisted])) +
                   f' ({DRMSHARE}/blob/main/docs/machine-setup.md, step 3; the fork also ran with 256 MiB windows)')
+            if small:
+                cmds.append(bar_cmd)
             usb = [g for g in turing if g.usbc]
-            if [g for g in turing if g.bar1 < g.vram]:
+            if [g for g in turing if not g.listed or g.bar1 < g.vram]:
                 print(f'  {mark(False if usb else None)} before that, the USB-C hack for the RTX 20 card'
-                      f'{"s" if len(turing) > 1 else ""} (GPU {", ".join(str(g.index) for g in turing)}): '
-                      f'DRMShare\'s scripts/gpu-usbc-off removes the USB-C functions that block the resize' +
-                      (f'; still present on GPU {", ".join(str(g.index) for g in usb)}' if usb else ''))
+                      f'{"s" if len(turing) > 1 else ""} ({names(turing)}): DRMShare\'s scripts/gpu-usbc-off removes '
+                      f'the USB-C functions that block the resize' + (f'; still present on {names(usb)}' if usb else ''))
             print('  ' + iommu_line + f' ({DRMSHARE}/blob/main/docs/machine-setup.md, step 2)')
             page = 'volta-dmabuf.md' if old else 'dmabuf-615.md'
-            drv_ok = (not open_modules and gpus[0].driver.startswith('580')) if old else None
+            branch_ok = (loaded and not open_modules and branch == 580) if old else (branch in (580, 595, 615))
             print(f'  {mark(drmshare)} DRMShare: one nvidia-drm option, peer_vidmem_dmabuf=1, on NVIDIA\'s ' +
-                  ("closed driver 580 (Volta, Pascal and Maxwell need it)" if old else "driver 580, 595 or 615") +
+                  ('closed driver 580 (Volta, Pascal and Maxwell need it)' if old else 'driver 580, 595 or 615') +
                   f' ({DRMSHARE}/blob/main/docs/{page})' +
-                  ('' if drv_ok is not False else f'; driver {gpus[0].driver} with '
-                   f'{"open" if open_modules else "closed"} modules is loaded now'))
+                  ('' if branch_ok else f'; driver {driver or "none"} ({mods} modules) is loaded now'))
             noaccess = [g for g in gpus if g.render is False]
-            render_ok = False if noaccess else (True if all(g.render for g in gpus) else None)
+            render_ok = False if noaccess else (True if all(g.render for g in known) else None)
             root = os.geteuid() == 0
-            print(f'  {mark(None if root else render_ok)} '
-                  f'every process can open its card\'s render node (/dev/dri/renderD*): the user in the render group'
-                  + (f'; this user cannot open GPU {", ".join(str(g.index) for g in noaccess)}\'s' if noaccess else '')
-                  + ('; run this as the user who runs the programs to check' if root else ''))
+            print(f'  {mark(None if root else render_ok)} every process can open its card\'s render node '
+                  f'(/dev/dri/renderD*): the user in the render group' +
+                  (f'; this user cannot open {names(noaccess)}\'s' if noaccess and not root else '') +
+                  ('; run this as the user who runs the programs to check' if root else ''))
+            if noaccess and not root:
+                cmds.append(('the render group (the NCCL fork needs each process to open its card\'s render node)',
+                             ['sudo usermod -aG render $USER   # then log out and in again']))
             fork = find_fork()
             print(f'  {mark(bool(fork))} the NCCL fork, built for your cards ({DRMSHARE}/blob/main/docs/nccl.md, '
                   f'step 1)' + (f': {fork} (from LD_PRELOAD / LD_LIBRARY_PATH)' if fork else '') + ', then:')
@@ -535,16 +807,15 @@ def main():
             print('            export VLLM_NCCL_SO_PATH=$LD_PRELOAD                # vLLM only')
             print('  The fork checks every pair before using it (a pair that fails goes through system RAM) and picks '
                   'read or write mode per pair by itself; NCCL_DEBUG=INFO says "via DRM" and what each pair chose.')
-        if 'p2p-580' in routes:
-            for p in pairs:
-                if p.route == 'p2p-580':
-                    print(f'  GPU {p.a.index} + GPU {p.b.index} ({p.a.arch}): CUDA P2P on NVIDIA\'s 580 with the IOMMU '
-                          f'in passthrough mode; NCCL takes P2P there by itself, the fork\'s transport for the rest.')
+        for p in pairs:
+            if p.route == 'p2p-580':
+                print(f'  {p.a.label} + {p.b.label} ({p.a.arch}): CUDA P2P on NVIDIA\'s 580 with the IOMMU in '
+                      f'passthrough mode; NCCL takes P2P there by itself, the fork\'s transport for the rest.')
         if routes == {'ram'}:
             print('  Plain NCCL through system RAM: no faster route between these cards.')
     for p in pairs:
         if p.route == 'ram' and len(routes) > 1:
-            print(f'  GPU {p.a.index} + GPU {p.b.index}: through system RAM (above).')
+            print(f'  {p.a.label} + {p.b.label}: through system RAM (above).')
 
     # ------------------------------------------------------------------------------------------------ notes
     notes = []
@@ -557,7 +828,7 @@ def main():
                      'needs Ampere; Turing has no bf16).')
     chip = [g for g in gpus if g.place == 'chipset']
     if len(chip) == 1:
-        notes.append(f'GPU {chip[0].index} is behind the chipset: fine on its own, but a second card behind the same '
+        notes.append(f'{chip[0].label} is behind the chipset: fine on its own, but a second card behind the same '
                      f'chipset could not reach it (with P2P or with DRMShare): put more cards on CPU lanes.')
     if any(g.bar1 and g.bar1 < 256 << 20 for g in gpus):
         notes.append('A BAR1 window below 256 MiB: check Above 4G Decoding in the BIOS.')
@@ -565,9 +836,25 @@ def main():
         print('\nNotes')
         for n in notes:
             print(f'  - {n}')
+    print_cmds(cmds, ubuntu)
     print(f'\nThe same questions as a picture: {DRMSHARE}#which-setup-for-your-cards. Something wrong with DRMShare? '
           f'{DRMSHARE}/issues, and plain NCCL through system RAM meanwhile: slower, never wrong.')
     return 1 if any(isinstance(p.test, dict) and any(w for w, _ in p.test.values()) for p in pairs) else 0
+
+
+def print_cmds(cmds, ubuntu):
+    if not cmds:
+        return
+    print('\nCommands for what is left' + (' (Ubuntu; run them yourself, one at a time)' if ubuntu else
+                                          ' (Ubuntu\'s package names: use your distribution\'s)'))
+    seen = set()
+    for title, lines in cmds:
+        if title in seen:
+            continue
+        seen.add(title)
+        print(f'  # {title}')
+        for line in lines:
+            print(f'    {line}')
 
 
 if __name__ == '__main__':

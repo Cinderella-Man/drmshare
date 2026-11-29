@@ -12,9 +12,11 @@ git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
 ```
 
 **Which setup fits your cards, and what is done already:** [`which-setup.py`](../tools/which-setup.py) reads each
-card's generation, slot, BAR1, the IOMMU, the driver and DRMShare's option, names the setup for each pair (CUDA P2P
-where it is possible, DRMShare and its NCCL fork where it is not, system RAM between two cards behind one chipset) and
-marks each step on this page and the next ones done or to do. It changes nothing; run it now and after each step.
+card's generation, slot, BAR1, the IOMMU, the driver, the CUDA toolkits, PyTorch (with `--python <venv>/bin/python`)
+and DRMShare's option, names the setup for each pair (CUDA P2P where it is possible, DRMShare and its NCCL fork where
+it is not, system RAM between two cards behind one chipset), marks each step on this page and the next ones done or to
+do, and prints Ubuntu's commands for what is left (the closed driver 580 for a Tesla V100, a CUDA 12 toolkit, PyTorch's
+CUDA 12.6 build). It changes nothing; run it now and after each step.
 
 ```bash
 python3 ~/drmshare/tools/which-setup.py
