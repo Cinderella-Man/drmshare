@@ -244,6 +244,7 @@ chipset and a Tesla V100 and an RTX 2060 on CPU lanes (a x16 slot split four way
 | all-reduce 256 MiB, RTX 2060 + RTX 3090 | 1.84 GB/s | **2.71 GB/s (+47 %)** |
 | PyTorch DDP, the same MLP, RTX 2060 + RTX 3090, ms per step | 59.7 | **42.3 (1.41x)** |
 | vLLM, Qwen2.5-1.5B, tensor parallel 2, RTX 2060 + RTX 3090: prefill / decode at batch 32 / one stream, tokens/s | 3,575 / 1,484 / 139 | **4,194 (+17 %) / 1,550 / 139** |
+| the same, V100 + RTX 3090 on one split slot, the V100 through volta-forever ([below](#vllm-on-a-tesla-v100-through-volta-forever)) | 7,048 / 2,210 / 199 | **8,138 (+15.5 %) / 2,372 (+7.4 %) / 199** |
 | all-reduce 256 MiB, V100 + RTX 2060 (both on the split slot) | 2.10 GB/s | 2.10 GB/s in write mode; **2.74 (+30 %) with both cards reading**, which the fork now chooses on such a pair |
 
 Every result was checked: NCCL's element by element; DDP ended on weights bit-identical to stock NCCL with the same
@@ -252,6 +253,40 @@ buffer size; vLLM gave the same answers as stock NCCL (and as real P2P), in its 
 process for all GPUs give the same speed. Two cards on CPU ports of one split slot gained nothing in write mode:
 writes from one port to the other ran at host memory's speed there. Reading across did not have that limit, and since
 the fork chooses it by itself it gains there too ([read or write mode](#read-or-write-mode-chosen-per-pair)).
+
+### vLLM on a Tesla V100, through volta-forever
+
+vLLM's own builds have no V100 code. [volta-forever](https://github.com/nbald/volta-forever) (a layer in front of
+NVIDIA's `libcuda` that adapts CUDA 13 programs' GPU code for Volta when they load it) runs them on a V100. Tested
+2026-11-29 on the V100 + RTX 3090 of the B550 above (both on CPU ports of the split slot), NVIDIA's closed 580.178.04,
+volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 PyTorch:
+
+- **One process per card, volta-forever only in the V100's.** Version 0.1.6 adapts the libraries of every process it
+  runs in for the V100, and in a process that runs on a newer card that breaks cuBLAS (`CUBLAS_STATUS_INTERNAL_ERROR`,
+  also with the RTX 3090 alone): vLLM's own start, one environment for all its workers, fails. vLLM's
+  `external_launcher` takes processes started by hand, each with its own environment:
+
+  ```bash
+  # serve.py: LLM(..., tensor_parallel_size=2, distributed_executor_backend="external_launcher"), the same in both
+  export MASTER_ADDR=127.0.0.1 MASTER_PORT=29500 WORLD_SIZE=2 LOCAL_RANK=0 CUDA_DEVICE_ORDER=PCI_BUS_ID
+  export LD_PRELOAD=$FORK/libnccl.so.2 VLLM_NCCL_SO_PATH=$FORK/libnccl.so.2 VF_AUDIT_MAP=libnccl.so.2=$FORK/libnccl.so.2
+  export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304 CUDA_DEVICE_MAX_CONNECTIONS=1
+  RANK=1 CUDA_VISIBLE_DEVICES=<the V100> vf python serve.py &   # through volta-forever
+  RANK=0 CUDA_VISIBLE_DEVICES=<the RTX 3090> python serve.py    # natively
+  ```
+
+  (`VF_AUDIT_MAP` makes volta-forever give PyTorch the fork in place of its own CUDA 13 NCCL.)
+  [tools/nccl-bench/vllm_ab.py](../tools/nccl-bench/vllm_ab.py) `--external-launcher` is the benchmark in this form.
+  Each process sees only its own card; the fork's pair check and read mode work across them as they do otherwise.
+- **Results** (Qwen2.5-1.5B-Instruct, float16, `--attention-backend TRITON_ATTN`, two runs each): the table above,
+  stock NCCL through host memory against the fork in read mode: prefill +15.5 %, decode at batch 32 +7.4 %, one stream
+  level; the answers of all four workloads identical.
+- **The layer costs nothing in training**: GPT 350M ([below](#training-a-gpt-model-pytorch-ddp)) with the V100's rank
+  through volta-forever (PyTorch 2.14.0+cu130) ran within 0.2 % of both ranks native (PyTorch 2.14.1+cu126), with stock
+  NCCL (10,541-10,567 against 10,550 tokens/s) and with the fork (12,837-12,839 against 12,833-12,846); a deterministic
+  run gave the same weights in all four.
+- Not usable: vLLM's batch-invariant mode (far too slow on the V100 through the layer). Not tried: volta-forever's
+  `VF_TRITON_TC=1`, larger models, two V100s (volta-forever's own tests ran SGLang on two).
 
 ### What it needs, beyond the one-process setup
 
@@ -279,8 +314,9 @@ the fork chooses it by itself it gains there too ([read or write mode](#read-or-
   the V100 + RTX 3090 above, 1.26x instead of 1.42x, and three GPUs fell behind stock NCCL. Newer cards do not show it;
   stock NCCL costs 0-1 % with the setting.
 - **vLLM**: its custom all-reduce needs CUDA P2P and turns itself off without it (`--disable-custom-all-reduce` makes
-  that explicit). vLLM 0.34's wheels bring PyTorch for CUDA 13, which has no Tesla V100 (sm_70) support: no vLLM on a
-  V100. A Turing card beside an Ampere one (RTX 2060 + RTX 3090) needs `--dtype float16` (Turing has no bf16) and
+  that explicit). vLLM's own builds have no code for a Tesla V100 (sm_70): 0.33 and newer come for CUDA 13 only, and
+  its CUDA 12.9 builds left Volta out too. On a V100 it runs through volta-forever, one process per card
+  ([vLLM on a V100](#vllm-on-a-tesla-v100-through-volta-forever)); Pascal and older cards run no vLLM. A Turing card beside an Ampere one (RTX 2060 + RTX 3090) needs `--dtype float16` (Turing has no bf16) and
   `--attention-backend TRITON_ATTN`: vLLM picks FlashAttention from the first card, the Turing card's worker fails
   ("FlashAttention only supports Ampere GPUs"), and the engine waits forever. A small card may need a higher
   `--gpu-memory-utilization` (0.9 on the 6 GB RTX 2060) to keep room for its KV cache.

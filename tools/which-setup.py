@@ -588,8 +588,9 @@ def main():
         print(f'  {mark(ok)} PyTorch {t["torch"]} in {py}: ' + ('; '.join(what) if what else
                                                                 'kernels for every card, runs on this driver'))
         if t.get('vllm') and 'Volta' in gens:
-            print(f'  [!] vLLM {t["vllm"]} in {py}: vLLM 0.34 and newer cannot run on Volta (its CUDA 13 build '
-                  'dropped it); use llama.cpp or plain PyTorch with the V100')
+            print(f'  [!] vLLM {t["vllm"]} in {py}: vLLM\'s own builds have no Volta code; on the V100 it runs '
+                  'through volta-forever (github.com/nbald/volta-forever) with one process per card (vLLM\'s '
+                  'external_launcher), or use llama.cpp')
         if not ok and torch_cmd is None:
             idx = 'cu126' if old else None
             torch_cmd = (f'PyTorch for every card (the one in {py} cannot run on all of them)',
@@ -822,7 +823,10 @@ def main():
     if 'Volta' in gens and 'drm' in routes:
         notes.append('Training with a Tesla V100 (PyTorch DDP) through the fork: set CUDA_DEVICE_MAX_CONNECTIONS=1.')
     if 'Volta' in gens:
-        notes.append('vLLM 0.34 and newer cannot run on Volta (its CUDA 13 build dropped it): llama.cpp or PyTorch.')
+        notes.append('vLLM on a V100: its own builds have no Volta code; it runs through volta-forever '
+                     '(github.com/nbald/volta-forever) with one process per card (vLLM\'s external_launcher).')
+    if [a for a in gens if a in ('Pascal', 'Maxwell')]:
+        notes.append('No vLLM on Pascal or Maxwell cards (not even through volta-forever, which is for Volta): llama.cpp.')
     if {'Turing', 'Ampere'} <= gens:
         notes.append('vLLM on an RTX 20 + RTX 30 pair: --attention-backend TRITON_ATTN --dtype float16 (FlashAttention '
                      'needs Ampere; Turing has no bf16).')

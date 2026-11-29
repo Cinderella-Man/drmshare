@@ -56,3 +56,13 @@
   .link:before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #c96a55; }
 
   .res.final { margin-top: 2px; }
+
+  .split { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .half { background: #f7faff; border: 1px solid #cfdcf3; border-radius: 12px; padding: 10px 12px 11px; }
+  .half h4 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: .09em; color: #234b8a; }
+  .half .for { font-size: 13px; color: #5a6477; margin-top: 1px; }
+  .half .nums { grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+  .half .num { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 10px; padding: 7px 10px; }
+  .half .num .v { font-size: 20px; }
+  .half .num .l { margin-top: 0; }
+  .half .what { font-size: 13.5px; margin-top: 8px; }

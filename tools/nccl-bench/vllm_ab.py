@@ -36,6 +36,9 @@ def main():
     ap.add_argument('--gpu-mem', type=float, default=0.6)
     ap.add_argument('--attention-backend', default='', help='e.g. TRITON_ATTN: vLLM picks FlashAttention from the first '
                     'GPU, which fails on a Turing card beside an Ampere one ("FlashAttention only supports Ampere GPUs")')
+    ap.add_argument('--external-launcher', action='store_true',
+                    help='one process per GPU started by hand (RANK, WORLD_SIZE, LOCAL_RANK, MASTER_ADDR, MASTER_PORT; '
+                    'vLLM\'s external_launcher), so that each process can have its own environment; rank 0 prints')
     args = ap.parse_args()
     from vllm import LLM, SamplingParams
     words = ('the river carried silt from the northern hills past seven villages whose mills ground barley and rye '
@@ -47,7 +50,8 @@ def main():
               # the suite runs the same long prompts twice: no prefix cache, every prompt computed
               **({'enable_prefix_caching': False} if args.suite else {}),
               **({'attention_backend': args.attention_backend} if args.attention_backend else {}),
-              **({'max_num_seqs': args.max_num_seqs} if args.max_num_seqs else {}))
+              **({'max_num_seqs': args.max_num_seqs} if args.max_num_seqs else {}),
+              **({'distributed_executor_backend': 'external_launcher'} if args.external_launcher else {}))
     if args.suite:
         return suite(llm, prompts, args)
     sp = SamplingParams(temperature=0, max_tokens=args.max_tokens, seed=0, ignore_eos=args.ignore_eos)
@@ -59,6 +63,8 @@ def main():
     nout = sum(len(o.outputs[0].token_ids) for o in outs)
     texts = [o.outputs[0].text for o in outs]
     h = hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:16]
+    if os.environ.get('RANK', '0') != '0':
+        return
     json.dump(texts, open(args.out, 'w'), indent=0)
     print('RESULT ' + json.dumps({'seconds': round(dt, 3), 'prompt_tokens': nin, 'generated_tokens': nout,
                                   'tokens_per_s': round((nin + nout) / dt, 1), 'prompt_tokens_per_s': round(nin / dt, 1),
@@ -95,8 +101,10 @@ def suite(llm, long_prompts, args):
              'dtype': args.dtype, 'attention_backend': args.attention_backend or 'auto', 'batch_invariant': os.environ.get('VLLM_BATCH_INVARIANT', '0')}
         if name == 'decode1':
             r['ms_per_token'] = round(dt * 1000 / max(nout, 1), 2)
-        print('RESULT ' + json.dumps(r), flush=True)
-    json.dump(every, open(args.out, 'w'), indent=0)
+        if os.environ.get('RANK', '0') == '0':
+            print('RESULT ' + json.dumps(r), flush=True)
+    if os.environ.get('RANK', '0') == '0':
+        json.dump(every, open(args.out, 'w'), indent=0)
 
 
 if __name__ == '__main__':
