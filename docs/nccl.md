@@ -12,7 +12,11 @@
 > where every card's link is fast ([safe by default](#safe-by-default-every-pair-checked-readback-everywhere)).
 > **Since 2026-11-29 also with one process per GPU** (PyTorch DDP, vLLM, `torchrun`, `mpirun`): close to real CUDA P2P
 > on large transfers where P2P is possible, and faster than stock NCCL through host RAM where it is not
-> ([one process per GPU](#one-process-per-gpu-pytorch-vllm-torchrun-mpirun)).
+> ([one process per GPU](#one-process-per-gpu-pytorch-vllm-torchrun-mpirun)). **And it chooses by itself, per pair,
+> whether each card writes into the other or reads from it**: between two RTX 3090s on CPU lanes, reading made it
+> faster than real CUDA P2P on vLLM's prompts (107 %) and in GPT training (103-104 %), with answers 2-5 % slower
+> ([read or write mode](#read-or-write-mode-chosen-per-pair)); GPT training ran 20-26 % faster than stock NCCL through
+> host RAM on pairs CUDA cannot connect ([training](#training-a-gpt-model-pytorch-ddp)).
 
 NVIDIA's NCCL moves data between GPUs for CUDA programs. Between two cards that CUDA refuses to pair, like a Tesla V100
 and an RTX 3090 (two GPU generations: no peer access), NCCL has no direct route and goes through host RAM. This page
@@ -59,7 +63,9 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 
 - **A pair CUDA cannot connect.** If CUDA already offers peer access between all your cards (the P2P guide's patched
   driver, or its patched copy of `libcuda` for two generations), NCCL's own P2P transport comes before this fork's and
-  the fork changes nothing: use stock NCCL. An outside report with P2P on, an RTX 3060 + RTX 2070
+  the fork changes nothing: use stock NCCL. (Two cards on CPU lanes read across by the fork, without P2P, were a few
+  per cent faster than P2P on prompts and in training and a few per cent slower generating:
+  [read or write mode](#read-or-write-mode-chosen-per-pair). P2P stays the simpler route.) An outside report with P2P on, an RTX 3060 + RTX 2070
   ([P2P guide #6](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/6)), got `via P2P/direct pointer` from the fork, as stock
   NCCL gives. Without `NCCL_DRMSHARE_TRANSPORT=1` (step 3) the fork is stock NCCL anyway.
 - **DRMShare working on your pair**: its `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, and its copy test passing
@@ -76,7 +82,7 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 ## 1. Build the NCCL fork
 
 The fork is pinned here as `tools/nccl-drmshare` ([Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
-branch `2.32.6-drmshare`: eleven commits on NVIDIA's `v2.32.6-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane and every collective's small calls on the small lane).
+branch `2.32.6-drmshare`: twelve commits on NVIDIA's `v2.32.6-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode per pair).
 
 ```bash
 git submodule update --init --depth 1 tools/nccl-drmshare
@@ -120,7 +126,8 @@ tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2
 | `NCCL_DRMSHARE_TRANSPORT=1` | turns the transport on. With none of the `NCCL_DRMSHARE_` variables set, the fork behaves as NCCL 2.32.6 |
 | `NCCL_DRMSHARE_SPLIT_BYTES=<bytes>` | **two lanes**: collectives below go through NCCL's shared memory (about 13 µs for a small all-reduce), larger ones card to card; since 2026-11-29 every collective (all-gather and reduce-scatter by their total size, broadcast, reduce, send/receive), until then all-reduces only. llama.cpp's generation makes about 128 small all-reduces per token; without the cut each pays the copy engine's 28-45 µs. Set it only together with `NCCL_DRMSHARE_TRANSPORT=1`: alone, it sends large transfers through NCCL's socket network |
 | `NCCL_DRMSHARE_ORDER` | `readback` (the default since 2026-11-27): after each copy, 4 bytes are read back from the destination (a PCIe read cannot pass the writes before it); **0 wrong on every machine and link tested, slow ones included**; 0.5 % behind `release` in llama.cpp on a V100 + RTX 3090. `release` (the default until then): every card writes its own data into the other, each copy followed by Vulkan's release of that memory to the other device; reads nothing across. **`release` lets wrong data through whenever a link that carries peer writes is slow, in this program or another one on the same machine** (a USB x1 riser, a port running at 2.5 GT/s: [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)), and it did on a GTX 750 Ti behind a chipset ([Maxwell](#maxwell-a-gtx-750-ti-with-an-rtx-3090)). Use it only where every card's link runs at 8 GT/s and x4 or wider, and after the stale-step test ([5](#5-check-that-the-results-are-right)) passed with it on your cards; the fork warns when it sees a slow link on a pair with `release` set. `none`: no ordering, for reproducing the first version's bug only |
-| `NCCL_DRMSHARE_NOREAD=<bus id>` | `readback` only: a card whose memory must not be read by the other card fetches its data itself (slower: its copy engine then works both directions). For a **Tesla V100 in a chipset slot**, which can freeze when another card reads its memory in large bursts ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)): `readback` reads 4 bytes per step there, far from the 1 MiB bursts that stopped it (4 and 64 KiB bursts never did), but that layout was not tested with the read-backs: set it to be sure. `release` never reads across. The bus id from `nvidia-smi --query-gpu=name,pci.bus_id --format=csv`, any unique part of it (`04:00`). **Never name both cards of a pair where one is behind an AMD chipset**: both copy engines then read each other's memory through the chipset at once, and on a B550 board with an RTX 3090 behind the chipset and an RTX 2060 on CPU lanes that reset the machine ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). The value names every card whose bus id contains it, so a part all cards share (`0000:`) names them all. With a Tesla V100 on CPU lanes in the RTX 2060's place the pair ran, but at 0.9 GB/s against 2.7 for writes; between two cards on CPU ports of one split slot, both reading was faster than writing (2.74 against 2.10 GB/s). One run each, 2026-11-29 |
+| `NCCL_DRMSHARE_NOREAD=<bus id>` | `readback` only: a card whose memory must not be read by the other card fetches its data itself (slower: its copy engine then works both directions). For a **Tesla V100 in a chipset slot**, which can freeze when another card reads its memory in large bursts ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)): `readback` reads 4 bytes per step there, far from the 1 MiB bursts that stopped it (4 and 64 KiB bursts never did), but that layout was not tested with the read-backs: set it to be sure. `release` never reads across. The bus id from `nvidia-smi --query-gpu=name,pci.bus_id --format=csv`, any unique part of it (`04:00`). **Never name both cards of a pair where one is behind an AMD chipset**: both copy engines then read each other's memory through the chipset at once, and on a B550 board with an RTX 3090 behind the chipset and an RTX 2060 on CPU lanes that reset the machine ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). The value names every card whose bus id contains it, so a part all cards share (`0000:`) names them all. With a Tesla V100 on CPU lanes in the RTX 2060's place the pair ran, but at 0.9 GB/s against 2.7 for writes; between two cards on CPU ports of one split slot, both reading was faster than writing (2.74 against 2.10 GB/s). One run each, 2026-11-29. Since then the fork picks reading by itself where it is faster and both cards sit on CPU ports (`NCCL_DRMSHARE_AUTO_PULL`, next row); setting `NCCL_DRMSHARE_NOREAD` turns that choice off, and yours applies |
+| `NCCL_DRMSHARE_AUTO_PULL=0` | turns off the choice of read or write mode per pair (on by default since 2026-11-29: [read or write mode](#read-or-write-mode-chosen-per-pair)); every card then writes into the other, as before. Off as well with `NCCL_DRMSHARE_NOREAD` set, `NCCL_DRMSHARE_CHECK=0` or `NCCL_DRMSHARE_ORDER=release` |
 | `NCCL_DRMSHARE_CHANNEL_MIX=<d>:<s>` | `d` of every `d+s` channels of the large lane card to card, the other `s` through host memory. Where every card has its own CPU link, `1:3` with `NCCL_MIN_NCHANNELS=4 NCCL_MAX_NCHANNELS=4` made the fork faster than stock NCCL ([both routes at once](#faster-on-cpu-lanes-both-routes-at-once)); unset, every channel goes card to card |
 | `NCCL_DRMSHARE_CHECK=0` | skips the pair check's writes (each card writing 4 MiB into the other before the first connection, [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)); a pair that cannot reach the other then gives wrong results instead of going through host memory |
 | `NCCL_DRMSHARE_BUFFSIZE=<bytes>` | the large lane's Simple buffer: 16 MiB by default since 2026-11-29 (2 MiB steps: 4-10 % faster at large sizes than NCCL's 4 MiB); `0` keeps NCCL's size. Used only when every rank asks for the same size and `NCCL_BUFFSIZE` is not set; the small lane keeps NCCL's |
@@ -172,7 +179,9 @@ NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT tools/llama.cpp/build-cuda/bin/llama-benc
 You should see one line per card (`DRMShare: CUDA device 0 = Vulkan NVIDIA GeForce RTX 3090, copy queues: ...`), one
 per pair of cards (`DRMShare: CUDA devices 0 (0000:2C:00.0) and 1 (0000:2D:00.0): writes and read-backs across checked
 both ways; slowest links 8.0 GT/s x4 ..., ordering readback`) and connection lines `via DRM`, made at the first large
-all-reduce; the small lane's lines say `via SHM/direct`. A pair that failed the check has a warning saying why, and
+all-reduce. For two cards that both sit on CPU root ports, the pair's line goes on with what it measured and chose
+(`both ways at once: writing across 16.20 GB/s, reading across 21.00 GB/s: read mode`); with a card behind a chipset
+it says `write mode (read mode only between two GPUs directly on CPU root ports; ...)`; the small lane's lines say `via SHM/direct`. A pair that failed the check has a warning saying why, and
 its large-lane connections say `via SHM/direct` too. No `via DRM` at all: check `NCCL_DRMSHARE_TRANSPORT` and that
 DRMShare's module is loaded (the warnings say which).
 
@@ -202,11 +211,13 @@ buffer is still Vulkan memory exported as a dma-buf; its file descriptor crosses
 own proxy socket, where the sending card's Vulkan imports it, and the "data ready" flags live in NCCL's shareable host
 memory. Pairs inside one process keep the one-process path.
 
-**Where CUDA P2P is possible, it is the better choice**, and the fork comes close to it. Three RTX 3090s on an X570
-board (one behind the chipset, PCIe 4.0 x4; two on CPU lanes, x8), Ubuntu's driver 615 with DRMShare's `nvidia-drm`
-for the fork and for stock NCCL through host memory, the P2P guide's patched driver for real CUDA P2P:
+**Where CUDA P2P is possible, take it**: it needs no fork, and it is the fastest for decode. The fork comes close to
+it in write mode, and between two cards on CPU lanes its read mode passes it on large transfers (next section). Three
+RTX 3090s on an X570 board (one behind the chipset, PCIe 4.0 x4; two on CPU lanes, x8), Ubuntu's driver 615 with
+DRMShare's `nvidia-drm` for the fork and for stock NCCL through host memory, the P2P guide's patched driver for real
+CUDA P2P; the fork in write mode on every pair, as before its choice of read or write mode:
 
-| | stock NCCL + CUDA P2P (patched driver) | **this fork** | stock NCCL through host memory |
+| | stock NCCL + CUDA P2P (patched driver) | **this fork, write mode** | stock NCCL through host memory |
 |---|---|---|---|
 | all-reduce 256 MiB, chipset card + CPU card | 6.25 GB/s | **6.17 GB/s** | 3.95 GB/s |
 | all-reduce 256 MiB, two CPU-lane cards | 8.9 GB/s | **8.3 GB/s** | 7.0 GB/s |
@@ -216,9 +227,11 @@ for the fork and for stock NCCL through host memory, the P2P guide's patched dri
 | the same, decode at batch 32 / one stream, tokens/s | 4,300 / 258 | **3,725 / 232** | 3,484 / 234 |
 | the same on the two CPU-lane cards: prefill / decode at batch 32 / one stream | 23,630 / 5,137 / 263 | **22,730 / 4,738 / 254** | 21,180 / 4,710 / 255 |
 
-Large transfers (all-reduce, training, vLLM's prefill) reach 94-99 % of real P2P. Decode is the weak part: its
-all-reduces are a few KiB to 100 KiB, below the cut between the two lanes, so they go through host memory, as with stock
-NCCL without P2P, while NCCL over real P2P moves them with direct loads and stores (87-97 % of P2P).
+In write mode, large transfers (all-reduce, training, vLLM's prefill) reach 94-99 % of real P2P. On the two CPU-lane
+cards the fork now reads across instead, and passes P2P there: all-reduce 10.97 GB/s, prefill 25,325 tokens/s
+([read or write mode](#read-or-write-mode-chosen-per-pair)). Decode is the weak part: its all-reduces are a few KiB to
+100 KiB, below the cut between the two lanes, so they go through host memory, as with stock NCCL without P2P, while
+NCCL over real P2P moves them with direct loads and stores (87-97 % of P2P, 95-98 % in read mode).
 
 **Where CUDA P2P is not possible**, the fork against stock NCCL through host memory. A B550 board, NVIDIA's closed
 driver 580 (the Tesla V100 runs only on it, and CUDA refuses peer access between generations): an RTX 3090 behind the
@@ -231,13 +244,14 @@ chipset and a Tesla V100 and an RTX 2060 on CPU lanes (a x16 slot split four way
 | all-reduce 256 MiB, RTX 2060 + RTX 3090 | 1.84 GB/s | **2.71 GB/s (+47 %)** |
 | PyTorch DDP, the same MLP, RTX 2060 + RTX 3090, ms per step | 59.7 | **42.3 (1.41x)** |
 | vLLM, Qwen2.5-1.5B, tensor parallel 2, RTX 2060 + RTX 3090: prefill / decode at batch 32 / one stream, tokens/s | 3,575 / 1,484 / 139 | **4,194 (+17 %) / 1,550 / 139** |
-| all-reduce 256 MiB, V100 + RTX 2060 (both on the split slot) | 2.10 GB/s | 2.10 GB/s (no gain) |
+| all-reduce 256 MiB, V100 + RTX 2060 (both on the split slot) | 2.10 GB/s | 2.10 GB/s in write mode; **2.74 (+30 %) with both cards reading**, which the fork now chooses on such a pair |
 
 Every result was checked: NCCL's element by element; DDP ended on weights bit-identical to stock NCCL with the same
 buffer size; vLLM gave the same answers as stock NCCL (and as real P2P), in its deterministic mode
 (`VLLM_BATCH_INVARIANT=1`) on the RTX 3090s and in matching runs on the RTX 2060 + RTX 3090. One process per GPU and one
-process for all GPUs give the same speed. Two cards on CPU ports of one split slot gained nothing: writes from one
-port to the other ran at host memory's speed there.
+process for all GPUs give the same speed. Two cards on CPU ports of one split slot gained nothing in write mode:
+writes from one port to the other ran at host memory's speed there. Reading across did not have that limit, and since
+the fork chooses it by itself it gains there too ([read or write mode](#read-or-write-mode-chosen-per-pair)).
 
 ### What it needs, beyond the one-process setup
 
@@ -294,6 +308,95 @@ port to the other ran at host memory's speed there.
 - Tested on the two machines above with 2 and 3 processes, PyTorch 2.14 and 2.15, vLLM 0.34. Not tested: more than
   three GPUs, multi-node jobs (the pair check talks only to GPUs of the same host), Pascal and Maxwell cards across
   processes.
+
+## Read or write mode, chosen per pair
+
+Since 2026-11-29 the fork decides, for each pair of cards, whether each card **writes** its data into the other's
+memory (write mode, as before) or **reads** the data it needs from the other's memory (read mode). Which direction is
+faster depends on the board: between two cards on CPU lanes of an AMD X570 with a Ryzen 5000, and between two CPU ports
+of one x16 slot split four ways on a B550 with a Ryzen 3000, reading across was 25-30 % faster than writing; on the
+split slot, writes from one port to the other ran no faster than host memory.
+
+- **How it chooses**: the pair check also times both directions, both cards at once as a ring moves data: each card
+  writes 128 MiB into the other's memory, then each reads 128 MiB from the other's (a warm-up round, then the best of
+  two). Reading at least 15 % faster: both cards read on that pair. Both ends of a connection get the same answer, also
+  with one process per GPU. It adds about 0.3 s per qualifying pair to the start.
+- **Only between two cards directly on CPU root ports.** With a chipset or a PCIe switch between a card and its root
+  port, the fork does not even time reads: reads through an AMD chipset are slow, and two cards reading each other's
+  memory through a B550's chipset reset the machine
+  ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). Such pairs stay in write mode.
+- **Off** with `NCCL_DRMSHARE_AUTO_PULL=0`, and whenever `NCCL_DRMSHARE_NOREAD` is set (your choice applies),
+  `NCCL_DRMSHARE_CHECK=0` or `NCCL_DRMSHARE_ORDER=release`.
+- **What it chose** is in the log (`NCCL_DEBUG=INFO`): `both ways at once: writing across 16.20 GB/s, reading across
+  21.00 GB/s: read mode`, or `write mode (read mode only between two GPUs directly on CPU root ports; ...)`.
+
+Results, one process per GPU, every result checked. All-reduce 256 MiB, GB/s (busbw):
+
+| Machine, cards | stock NCCL through host memory | the fork, write mode | **the fork, its own choice** | stock NCCL + real CUDA P2P |
+|---|---|---|---|---|
+| X570, Ubuntu's 615: two RTX 3090s on CPU lanes (x8 + x8) | 7.01 | 8.32 | **10.94-10.99 (read mode)** | 8.87-8.88 |
+| X570: an RTX 3090 behind the chipset (x4) + one on CPU lanes | 3.95-4.00 | 6.17 | 6.17 (write mode) | 6.24-6.27 |
+| B550, NVIDIA's closed 580: an RTX 3090 and a Tesla V100 on one split CPU slot (x4 each) | 2.13-2.14 | 2.11 | **2.76 (read mode)** | not possible (V100) |
+| B550: an RTX 2060 behind the chipset + the RTX 3090 | 1.86-1.89 | 2.70 | 2.70 (write mode) | not possible in this machine |
+| B550: the RTX 2060 behind the chipset + the V100 | 1.89-1.92 | 2.69 | 2.69 (write mode) | not possible (V100) |
+
+vLLM 0.34, Qwen2.5-1.5B-Instruct, tensor parallel 2 on the X570's RTX 3090s, tokens/s, two rounds each (the real-P2P
+runs with the P2P guide's patched driver, the same day):
+
+| | real CUDA P2P | stock NCCL through host memory | the fork, write mode | **the fork, its own choice** | its own choice against P2P |
+|---|---|---|---|---|---|
+| two cards on CPU lanes (read mode): prefill | 23,615-23,642 | 21,150-21,203 | 22,732-22,990 | **25,320-25,330** | **107 %** |
+| the same: decode at batch 32 / one stream | 5,136-5,140 / 262-263 | 4,704-4,717 / 254-256 | 4,738-4,745 / 254-255 | 4,858 / 257-258 | 95 % / 98 % |
+| the same: mixed (48 long prompts, 64 tokens out) | 21,138-21,272 | 19,209-19,219 | 20,553-20,604 | **22,526-22,679** | **107 %** |
+| one card behind the chipset (write mode): prefill | 19,730-19,756 | 15,028-15,038 | 19,364-19,374 | 19,405-19,440 | 98 % |
+| the same: decode at batch 32 / one stream | 4,294-4,303 / 257-258 | 3,482-3,486 / 232-236 | 3,725-3,726 / 232-233 | 3,741-3,746 / 233-235 | 87 % / 91 % |
+
+- **Answers identical**: in vLLM's batch-invariant mode the fork's answers, on both pairs, were the same as stock
+  NCCL's and real P2P's, answer by answer.
+- **Decode stays behind P2P**: its small all-reduces go through host memory either way; read mode changes only the
+  large lane.
+- **Three cards**: when only one pair of a ring reads, a card can end up reading from one neighbour and writing to the
+  other, its copy engine doing both: on the B550's three cards, 1-6 % behind write mode. There, compare with
+  `NCCL_DRMSHARE_AUTO_PULL=0`.
+- Tested in 59 runs over both machines (one process and one per GPU, mixed layouts, two and three cards, every
+  collective, training), 0 wrong, and in the vLLM and training runs below.
+
+## Training a GPT model (PyTorch DDP)
+
+Training moves the most data: every step all-reduces every gradient. [tools/nccl-bench/train_gpt.py](../tools/nccl-bench/train_gpt.py):
+a GPT-2-style decoder in plain PyTorch (125M parameters: 12 layers of width 768; 350M: 24 x 1024; 760M: 24 x 1536),
+1,024-token sequences, 4 per card, float16 mixed precision with a GradScaler (the V100 and the RTX 2060 have no bf16),
+AdamW, DDP with 25 MiB buckets, synthetic tokens; training tokens per second over 30 steps after a warm-up, two runs
+each. The command behind each table: [tools/nccl-bench](../tools/nccl-bench/README.md) (`train.sh`).
+
+**Where CUDA P2P is not possible**: the B550, NVIDIA's closed 580, PyTorch 2.14, `CUDA_DEVICE_MAX_CONNECTIONS=1` for
+every run, stock NCCL's included (it sped stock up by 6 % on the V100 + RTX 3090):
+
+| Cards, model | stock NCCL through host memory | the fork, write mode | **the fork, read mode** | gain |
+|---|---|---|---|---|
+| Tesla V100 + RTX 3090 on one split CPU slot, 350M | 10,557-10,662 | 10,664-10,667 | **12,837-12,851** (its own choice: 12,849) | **+21 %** |
+| the same, 760M | 4,945-4,946 | 4,990-4,994 | **6,100-6,101** | **+23 %** |
+| the same, 350M, 4 micro-batches per step (gradients synced every fourth) | 23,341 | 23,478 | 25,809 | +11 % |
+| RTX 2060 behind the chipset + V100, 125M (write mode: a chipset card) | 21,172-21,196 | **26,688-26,698** | | **+26 %** |
+
+**Where CUDA P2P is possible**: the X570's RTX 3090s, Ubuntu's 615, PyTorch 2.15; real P2P with the P2P guide's
+patched driver:
+
+| Cards, model | real CUDA P2P | stock NCCL through host memory | the fork, write mode | **the fork, its own choice** | against P2P |
+|---|---|---|---|---|---|
+| two cards on CPU lanes (read mode), 350M | 20,839-20,873 | 19,003-19,050 | 19,314-20,058 | **21,190-21,912** | **103 %** |
+| the same, 760M | 10,334-10,341 | 9,366-9,375 | 9,626-9,990 | **10,630-10,963** | **104 %** |
+| one card behind the chipset (write mode), 350M | 17,831-17,880 | 13,940-14,101 | 17,331-17,469 | 17,335-17,418 | 97 % |
+| the same, 760M | 8,737-8,750 | 6,739-6,743 | 8,562-8,568 | 8,543-8,581 | 98 % |
+
+- **Weights bit-identical**: with `--deterministic` (exact attention, deterministic kernels), 125M, every rank and
+  every route ended on the same weights: stock NCCL, the fork reading and the fork writing on the B550; stock NCCL,
+  the fork reading and real P2P on the X570.
+- **Gradient accumulation shrinks the gain**: syncing every fourth micro-batch, the gradients' share of each step falls,
+  and so does what any faster transport can win (+11 % instead of +21 %).
+- **With a Tesla V100, set `CUDA_DEVICE_MAX_CONNECTIONS=1`**: without it the fork in write mode was slower than stock
+  NCCL on the V100 + RTX 3090 (9,049-9,073 against 9,946-9,954), with it ahead
+  ([what it needs](#what-it-needs-beyond-the-one-process-setup)).
 
 ## Maxwell: a GTX 750 Ti with an RTX 3090
 
@@ -561,11 +664,15 @@ memory, and an even split by channel would hold it back. The mix was not tried t
   memory through DRMShare and reads the last 16 bytes back, and the receiving card copies its own memory out and
   compares every word. A pair that fails is refused; on the large lane NCCL then tries its shared-memory transport,
   which comes after DRMShare there. Both ends of a connection get the same answer. The links (each card's PCIe path to
-  its root port in sysfs) are read for the log, and for a warning when `release` is set on a slow one.
+  its root port in sysfs) are read for the log, and for a warning when `release` is set on a slow one. For two cards
+  whose sysfs path has no bridge between the card and its CPU root port, the check then times writes and reads across
+  (128 MiB each way, both cards at once) and records read mode for the pair when reads are 15 % faster
+  ([read or write mode](#read-or-write-mode-chosen-per-pair)).
 - **Ordering.** `readback` (default): after each copy, 4 bytes are read back from the destination (a PCIe read cannot
   pass the writes before it); a card in `NCCL_DRMSHARE_NOREAD` fetches the data itself instead, so it is never read
-  across. `release` (opt-in): every card pushes, and each copy ends with a Vulkan queue-family release to the other
-  device. Each card has two copy queues, so pushing and fetching run side by side.
+  across; a pair in read mode works the same way, both cards fetching. `release` (opt-in): every card pushes, and each
+  copy ends with a Vulkan queue-family release to the other device. Each card has two copy queues, so pushing and
+  fetching run side by side.
 - **Simple protocol only.** NCCL's LL and LL128 protocols put their flags inside the data, which needs writes to land
   in order; a copy engine does not promise that. The small lane, which uses LL, stays on NCCL's shared memory.
 - **Two lanes** (`NCCL_DRMSHARE_SPLIT_BYTES`): each communicator gets a companion over the same GPUs that may use only
@@ -581,12 +688,17 @@ memory, and an even split by channel would hold it back. The mix was not tried t
 
 - **One process per GPU** works since 2026-11-29; its own limits are in [that section](#limits-with-one-process-per-gpu).
 - **Decode-sized transfers gain nothing**: below the lanes' cut (4 MiB) the fork is stock NCCL through host memory, so
-  where CUDA P2P is possible, real P2P stays ahead on them (vLLM's decode: 87-97 % of P2P on three RTX 3090s).
+  where CUDA P2P is possible, real P2P stays ahead on them (vLLM's decode: 87-97 % of P2P on three RTX 3090s, 95-98 %
+  between two of them in read mode).
+- **Read mode on three or more cards**: a card that reads from one neighbour and writes to the other ran 1-6 % behind
+  write mode on the B550's three cards; compare with `NCCL_DRMSHARE_AUTO_PULL=0` on such a machine
+  ([read or write mode](#read-or-write-mode-chosen-per-pair)).
 - **Tested on**: a Tesla V100 + RTX 3090 and a GTX 750 Ti + RTX 3090 on NVIDIA's closed 580 (where `release` failed on
   the Maxwell card and `readback` held: [Maxwell](#maxwell-a-gtx-750-ti-with-an-rtx-3090)), a V100 + GTX 1650 SUPER, and
   rings over three, four and five generations on 580 (Maxwell, Pascal, Volta, Turing, Ampere: [three-generations.md](three-generations.md)),
   three RTX 3090s on driver 615 for four hours ([above](#three-rtx-3090s-on-driver-615-a-four-hour-stress)), and with
-  one process per GPU on three RTX 3090s (615) and a V100 + RTX 3090 + RTX 2060 (580). The
+  one process per GPU on three RTX 3090s (615) and a V100 + RTX 3090 + RTX 2060 (580), the latter also with the RTX
+  3090 and the V100 on one split CPU slot; the choice of read or write mode on both of those machines. The
   pair check and the `readback` default on four of those cards ([safe by default](#safe-by-default-every-pair-checked-readback-everywhere)).
 - **Not always faster**: on cards that all have their own CPU lanes, stock NCCL through host memory was faster than the
   card-to-card route alone ([three generations](#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090)); there the

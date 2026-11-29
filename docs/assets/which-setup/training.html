@@ -1,0 +1,88 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Which multi-GPU setup: training</title><style>
+  body { margin: 0; background: #ffffff; font-family: "Ubuntu Sans", "Ubuntu", "Segoe UI", system-ui, sans-serif; color: #151a24; }
+  #card { width: 1240px; padding: 36px 44px 30px; box-sizing: border-box; background: #fff; }
+  h1 { margin: 0; font-size: 33px; font-weight: 800; letter-spacing: -0.01em; }
+  .sub { margin-top: 8px; font-size: 17.5px; color: #4d5768; line-height: 1.45; }
+  .legend { margin-top: 14px; display: flex; gap: 22px; font-size: 14.5px; color: #4d5768; align-items: center; flex-wrap: wrap; }
+  .legend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; }
+  .sw.p2p { background: #d8efd2; border: 2px solid #3c8a2e; } .sw.drm { background: #dce8fb; border: 2px solid #2f5fa8; }
+  .sw.ram { background: #eef0f4; border: 2px solid #8a93a3; }
+  .star { color: #b7791f; font-weight: 800; }
+  .flow { margin-top: 22px; }
+  .row { display: grid; grid-template-columns: 330px 70px 1fr; align-items: stretch; }
+  .qcol { display: flex; flex-direction: column; align-items: center; }
+  .qcol .q { width: 100%; box-sizing: border-box; }
+  .qcol .line { flex: 1; width: 3px; background: #c96a55; min-height: 8px; }
+  .row.last .qcol .line { display: none; }
+  .yes { align-self: start; margin-top: 30px; }
+  .res { align-self: start; }
+  .q { background: #fff8e8; border: 2px solid #d9a63e; border-radius: 14px; padding: 13px 16px; font-size: 18px; font-weight: 700; line-height: 1.3; }
+  .q small { display: block; font-size: 13.5px; font-weight: 500; color: #6a5a35; margin-top: 4px; line-height: 1.35; }
+  .yes { text-align: center; font-size: 13px; font-weight: 800; color: #3c8a2e; letter-spacing: .05em; position: relative; }
+  .yes:after { content: ""; display: block; height: 3px; background: #3c8a2e; margin: 4px 6px 0; border-radius: 2px; }
+  .yes:before { content: "▶"; position: absolute; right: -3px; top: 13px; font-size: 13px; color: #3c8a2e; }
+  .res { border-radius: 14px; padding: 13px 18px; }
+  .res.p2p { background: #eef8eb; border: 2px solid #3c8a2e; }
+  .res.drm { background: #eef4fd; border: 2px solid #2f5fa8; }
+  .res.ram { background: #f4f5f8; border: 2px solid #8a93a3; }
+  .res h3 { margin: 0; font-size: 19px; font-weight: 800; }
+  .res.p2p h3 { color: #2d6b22; } .res.drm h3 { color: #234b8a; } .res.ram h3 { color: #3d4555; }
+  .steps { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .st { font-size: 14px; font-weight: 600; background: #fff; border: 1px solid #c9d0dc; border-radius: 7px; padding: 4px 9px; }
+  .st.mine { background: #fff4d6; border: 2px solid #d39b1e; color: #6b4a0a; }
+  .arrowr { color: #8a93a3; font-size: 14px; }
+  .what { margin-top: 7px; font-size: 14.5px; color: #4d5768; line-height: 1.45; }
+  .nums { margin-top: 9px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .num { background: #fff; border-radius: 9px; padding: 8px 10px; border: 1px solid #cfdcf3; }
+  .num .v { font-size: 22px; font-weight: 800; color: #234b8a; letter-spacing: -0.01em; }
+  .num .v.same { color: #4d5768; }
+  .num .l { font-size: 12.5px; color: #5a6477; margin-top: 1px; line-height: 1.3; }
+  .no { width: 330px; text-align: center; height: 30px; position: relative; }
+  .no span { position: absolute; left: 50%; transform: translateX(-50%); top: 6px; background: #fff; padding: 0 6px; font-size: 13px; font-weight: 800; color: #b4452d; letter-spacing: .05em; }
+  .no:before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #c96a55; }
+  .no:after { content: "▼"; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); color: #c96a55; font-size: 13px; }
+  .gap { height: 8px; }
+  .plain { margin-top: 8px; font-size: 14.5px; color: #2d3a2a; line-height: 1.45; }
+  .plain b { color: #2d6b22; }
+  .banner { margin-top: 18px; background: #f4f5f8; border: 2px dashed #8a93a3; border-radius: 12px; padding: 11px 16px; font-size: 15.5px; color: #3d4555; line-height: 1.45; }
+  .banner b { color: #151a24; }
+  .opt { margin-top: 10px; background: #fbf7ef; border-radius: 12px; padding: 10px 16px; font-size: 15px; color: #5c4a28; line-height: 1.45; }
+  .foot { margin-top: 12px; font-size: 13px; color: #6a7384; line-height: 1.5; }
+
+  .zone { margin: 2px 0 0; background: #fbeee9; border: 2px dashed #c96a55; border-radius: 12px; padding: 10px 16px;
+          font-size: 15px; color: #5e2f22; line-height: 1.45; }
+  .zone b { color: #8c2f1c; }
+  .link { width: 330px; height: 18px; position: relative; }
+  .link:before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #c96a55; }
+
+  .res.final { margin-top: 2px; }
+</style></head><body><div id="card">
+  <h1>Training on two or more NVIDIA GPUs: which setup?</h1>
+  <div class="sub">For PyTorch (DDP, torchrun) and anything else that sums gradients across cards with NCCL. Answer the questions from the top: your first YES points to the fastest setup for your cards; three NOs lead to the box at the bottom. Start every path by unlocking BAR1 (the cards' memory window) where the card allows it.</div>
+  <div class="legend">
+    <span><span class="sw p2p"></span>full CUDA P2P: NCCL goes straight through VRAM (fastest)</span>
+    <span><span class="sw drm"></span>DRMShare: card to card where P2P is impossible</span>
+    <span><span class="sw ram"></span>plain NCCL through system RAM</span>
+    <span><span class="star">★</span> = something I built</span>
+  </div>
+  <div class="flow">
+    <div class="row">
+      <div class="qcol"><div class="q">A mix of RTX 20xx and RTX 30xx cards, nothing else?<small>Turing + Ampere, e.g. an RTX 2060 with an RTX 3060</small></div><div class="line"></div></div>
+      <div class="yes">YES</div>
+      <div class="res p2p"><h3>Full CUDA P2P across two generations</h3><div class="steps"><span class="st">unlock BAR1</span><span class="arrowr">→</span><span class="st mine">★ USB-C hack for the 20xx card</span><span class="arrowr">→</span><span class="st">patched driver</span><span class="arrowr">→</span><span class="st mine">★ shim: CUDA pairs 20xx with 30xx</span><span class="arrowr">→</span><span class="st">stock NCCL, through VRAM</span></div></div>
+    </div><div class="no"><span>NO</span></div><div class="gap"></div>
+    <div class="row">
+      <div class="qcol"><div class="q">All cards from one generation?<small>all RTX 30xx, all RTX 40xx, two Tesla V100s, ...</small></div><div class="line"></div></div>
+      <div class="yes">YES</div>
+      <div class="res p2p"><h3>Full CUDA P2P</h3><div class="plain"><b>RTX 20xx or newer</b> (GeForce):</div><div class="steps"><span class="st">unlock BAR1</span><span class="arrowr">→</span><span class="st mine">★ USB-C hack (20xx only)</span><span class="arrowr">→</span><span class="st">patched driver</span><span class="arrowr">→</span><span class="st">stock NCCL, through VRAM</span></div><div class="plain"><b>Pascal or Volta</b> (GTX 10, P106, Tesla V100): nothing to patch, NVIDIA's own driver 580 already does P2P (with the IOMMU in passthrough mode). Then stock NCCL, through VRAM.</div></div>
+    </div><div class="no"><span>NO</span></div><div class="gap"></div><div class="zone"><b>From here on, CUDA P2P is impossible for your cards:</b> they are from two different generations (other than RTX 20xx + 30xx), or a Volta (Tesla V100, Titan V), Pascal or Maxwell card sits next to a newer one (those need NVIDIA's closed driver, which the P2P patch cannot change). What is left: DRMShare, or plain NCCL through system RAM.</div><div class="link"></div>
+    <div class="row">
+      <div class="qcol"><div class="q">Both cards behind the motherboard chipset?<small>chipset slots are the ones the board wires through its chipset instead of the CPU, usually the lower ones: the board manual lists them</small></div><div class="line"></div></div>
+      <div class="yes">YES</div>
+      <div class="res ram"><h3>Plain NCCL through system RAM</h3><div class="what">Two cards behind one chipset cannot reach each other at all, with P2P or with DRMShare.</div></div>
+    </div><div class="no"><span>NO</span></div><div class="gap"></div><div class="res drm final"><h3>DRMShare + the NCCL fork, card to card</h3><div class="steps"><span class="st">unlock BAR1</span><span class="arrowr">→</span><span class="st mine">★ DRMShare (one nvidia-drm option)</span><span class="arrowr">→</span><span class="st mine">★ NCCL fork (drop-in libnccl.so.2)</span></div><div class="what">At start the fork times both directions between each pair of cards and picks writing into the other card or reading from it, whichever is faster. Reading won by about 30 % between cards on CPU lanes (an X570's x8 + x8, a B550's x16 slot split four ways); it is never used through a chipset.</div><div class="nums"><div class="num"><div class="v">+20 to +26 %</div><div class="l">training tokens per second<br>(GPT models 125M-760M; RTX 2060 + V100, V100 + RTX 3090)</div></div><div class="num"><div class="v">+30 to +57 %</div><div class="l">gradient sums, GB/s<br>(e.g. 2.69 against 1.86 through RAM)</div></div><div class="num"><div class="v">bit-identical</div><div class="l">final weights<br>(same as plain NCCL)</div></div></div><div class="what">With a Volta card (tested on the Tesla V100), set <b>CUDA_DEVICE_MAX_CONNECTIONS=1</b>. Every comparison here gave plain NCCL the same setting: it never slowed it, and on one pair sped it up by 6 %.</div></div>
+  </div>
+  <div class="banner"><b>Something wrong with DRMShare?</b> Open an issue at github.com/Cinderella-Man/drmshare and fall back to plain NCCL through system RAM: slower, never wrong.</div>
+  
+  <div class="foot">Measured 2026-11-28 to 2026-11-29: PyTorch 2.14-2.15 DDP, a GPT-2-style model (125M-760M parameters, float16 mixed precision, AdamW), AMD B550 and X570 boards (PCIe 3.0 / 4.0 x4-x8 links), NVIDIA drivers 580 and 615. Where full P2P is possible (three RTX 3090s on an X570), DRMShare trained at 103-104 % of P2P's speed between two cards on CPU lanes (where the fork reads from the other card) and at 97-98 % with one card behind the chipset, final weights bit-identical to P2P's. With gradient accumulation (several micro-batches per step) the gain shrinks: 11 % at 4 micro-batches.</div>
+</div></body></html>

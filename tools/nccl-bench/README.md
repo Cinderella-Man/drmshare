@@ -1,0 +1,65 @@
+# nccl-bench: the tools behind the NCCL fork's numbers
+
+Everything that produced the tables in [docs/nccl.md](../../docs/nccl.md) for programs with one process per GPU
+(PyTorch DDP, vLLM, `torchrun`, `mpirun`): the benchmarks, the wrappers that log each run, the suites and the scripts
+that turn the logs into tables. They work with any NCCL 2.x, so the same runs give the stock-NCCL and real-P2P columns
+too.
+
+| Tool | What it does |
+|---|---|
+| [ncclmp.cu](ncclmp.cu) | NCCL speed and correctness on one machine without MPI: the same work in one process (`-S`) or one process per GPU (`-P`, the default) or any layout (`-L 0,1/2`); `perf` (speed sweep, the last result of each size checked) and `stale` (back to back, every element of every result checked on the GPU) for all-reduce, all-gather, reduce-scatter, broadcast and send/receive; split communicators, CUDA graphs, several communicators in turn, create/destroy cycles. The header lists every option |
+| [ddp_bench.py](ddp_bench.py) | PyTorch under `torchrun`: `allreduce` (a size sweep, every element checked) and `train` (DDP on an MLP, fixed seeds, deterministic, a hash of the final weights) |
+| [train_gpt.py](train_gpt.py) | GPT training under `torchrun` (DDP): a GPT-2-style decoder in plain PyTorch, no downloads (125M / 350M / 760M parameters), float16 mixed precision, AdamW, synthetic tokens; training tokens per second, peak memory, the final weights' hash; `--accum` for micro-batches, `--deterministic` for bit-for-bit comparisons |
+| [vllm_ab.py](vllm_ab.py) | vLLM tensor parallelism with a chosen NCCL: tokens per second and a hash of every answer; `--suite` runs prefill, decode at batch 32 and at batch 1, and a mixed load in one start; `VLLM_BATCH_INVARIANT=1` for answer-by-answer comparisons |
+| [overlap_bench.py](overlap_bench.py) | DDP's communication pattern without the model (all-reduces of DDP's bucket sizes started one after another, with knobs for what runs between them): the tool that found why a Tesla V100 needs `CUDA_DEVICE_MAX_CONNECTIONS=1` |
+| [mp_dmabuf.cpp](mp_dmabuf.cpp) | the two-process prototype of the fork's path: Vulkan memory exported as a dma-buf, its file descriptor sent over a Unix socket, imported and written (push) or read (pull) by the other process's GPU, every word checked. Needs DRMShare's `nvidia-drm` |
+| [bench.sh](bench.sh), [dbench.sh](dbench.sh), [tbench.sh](tbench.sh), [vbench.sh](vbench.sh) | one logged run of `ncclmp`, `ddp_bench.py`, `train_gpt.py` or `vllm_ab.py` with a chosen NCCL build and settings: the output, the exit code, the NCCL version each process loaded, the transports NCCL used, and the fork's pair lines (what it checked, read or write mode) |
+| [pairs.sh](pairs.sh), [train.sh](train.sh), [vsuite.sh](vsuite.sh) | the suites: all-reduce per GPU set, GPT training per GPU set, vLLM per GPU set; each compares stock NCCL with the fork |
+| [summarize.py](summarize.py), [tsum.py](tsum.py), [vsum.py](vsum.py) | the tables from the logs of `bench.sh`, `train.sh` and `vsuite.sh` |
+
+## Setup
+
+Two NCCL builds side by side, under one directory (`NCCL_BUILDS`, default `~/nccl-builds`): `stock`, NVIDIA's NCCL
+2.32.6, and `fork`, this repository's `tools/nccl-drmshare`. Every collective (PyTorch and vLLM call more than
+llama.cpp), your cards' compute capabilities in `NVCC_GENCODE` (as in [docs/nccl.md step 1](../../docs/nccl.md#1-build-the-nccl-fork)):
+
+```bash
+export NCCL_BUILDS=~/nccl-builds
+GEN="-gencode=arch=compute_70,code=sm_70 -gencode=arch=compute_86,code=sm_86"
+git submodule update --init --depth 1 tools/nccl-drmshare
+make -C tools/nccl-drmshare -j8 src.build BUILDDIR=$NCCL_BUILDS/fork NVCC_GENCODE="$GEN"
+git clone --depth 1 --branch v2.32.6-1 https://github.com/NVIDIA/nccl.git ~/nccl-stock
+make -C ~/nccl-stock -j8 src.build BUILDDIR=$NCCL_BUILDS/stock NVCC_GENCODE="$GEN"
+nvcc -O2 -std=c++17 -arch=native -I$NCCL_BUILDS/fork/include tools/nccl-bench/ncclmp.cu -o tools/nccl-bench/ncclmp \
+  -L$NCCL_BUILDS/fork/lib -lnccl
+```
+
+(`-arch=native` builds `ncclmp` for the cards in the machine; with two generations list both, `-gencode` as above.)
+
+- **PyTorch** for `ddp_bench.py` and `train_gpt.py`: any recent build in a virtual environment (2.14 and 2.15 were
+  used; a Tesla V100 needs a CUDA 12 build). The wrappers call `torchrun` from `PATH`, or `TORCHRUN=<venv>/bin/torchrun`.
+- **vLLM** for `vllm_ab.py` (0.34 was used; no Tesla V100 there, its CUDA 13 build dropped Volta): its Python in
+  `VLLM_PYTHON`, a model directory in `VLLM_MODEL` (the published numbers: Qwen2.5-1.5B-Instruct).
+- **DRMShare's `nvidia-drm`** loaded with `peer_vidmem_dmabuf=1` for the fork's runs; the user in the `render` group.
+- Logs go to `RUNS` (default `./runs`).
+
+A wrapper's `<build>` is `stock`, `fork`, any other name under `NCCL_BUILDS`, a path to a `lib` directory, or (for the
+PyTorch and vLLM ones) `pip`, the program's own NCCL.
+
+## The published tables, and the command behind each
+
+[docs/nccl.md](../../docs/nccl.md), GPU numbers as `nvidia-smi` counts them (`CUDA_DEVICE_ORDER=PCI_BUS_ID`):
+
+| Table | Command |
+|---|---|
+| all-reduce 256 MiB per pair: stock NCCL, the fork in write mode, the fork's automatic choice | `pairs.sh ar1 0,1 1,2` |
+| the real-P2P column (the P2P guide's patched driver loaded instead of DRMShare's module) | `pairs.sh p2p1 0,1 1,2`: its `stock` rows, NCCL says `via P2P` |
+| vLLM prefill / decode per pair, answers compared | `vsuite.sh vs1 0,1 1,2` (an RTX 20xx with a 30xx: add `-- --dtype float16 --attention-backend TRITON_ATTN`, and `--gpu-mem 0.9` on a 6 GB card) |
+| GPT training per pair, weights compared | `train.sh tr1 1,2` (with a Tesla V100: `CUDA_DEVICE_MAX_CONNECTIONS=1 train.sh ...`, so stock NCCL gets it too) |
+| PyTorch DDP on an MLP | `dbench.sh d1 fork "NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304" 2 0,1 train` against the same with `stock` |
+| a single all-reduce sweep, one setting | `bench.sh <label> fork "<settings>" -g 1,2 perf 1048576 268435456` |
+| back to back, every size card to card, every element checked | `bench.sh <label> fork "NCCL_DRMSHARE_TRANSPORT=1 NCCL_SHM_DISABLE=1 NCCL_NET_DISABLE_INTRA=1 NCCL_PROTO=Simple" -g 0,1 stale 65536 4194304 500` |
+
+Every run's log ends with what NCCL used (`# transports: ... via DRM ...`) and, for the fork, the pair lines: which
+pairs were checked and whether each reads or writes across. A run that says `via SHM` where you expected `via DRM`
+measured host memory.
