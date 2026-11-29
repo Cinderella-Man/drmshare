@@ -304,16 +304,16 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
   ```bash
   export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
   # an OpenAI-compatible server on port 8000: rank 0 on the RTX 3090 (GPU 1), rank 1 on the V100 (GPU 2)
-  tools/vllm-volta --gpus 1,2 --nccl tools/nccl-drmshare/build serve Qwen/Qwen2.5-1.5B-Instruct \
+  tools/vllm-volta --gpus 1,2 --nccl $NCCL_DIR serve Qwen/Qwen2.5-1.5B-Instruct \
     --dtype float16 --attention-backend TRITON_ATTN
   # or your own program, with LLM(..., tensor_parallel_size=2, distributed_executor_backend="external_launcher")
-  tools/vllm-volta --gpus 1,2 --nccl tools/nccl-drmshare/build run python offline.py
+  tools/vllm-volta --gpus 1,2 --nccl $NCCL_DIR run python offline.py
   ```
 
   - `--gpus`: the cards in rank order, by `nvidia-smi`'s numbers; rank 0 prints and serves. `--dry-run` prints each
     process's environment and command, and starts nothing.
-  - `--nccl`: the NCCL of every process, built with CUDA 12 for both cards (step 1; stock NCCL built the same way for
-    the host-memory column). PyTorch and vLLM get it through `LD_PRELOAD` and `VLLM_NCCL_SO_PATH`, volta-forever through
+  - `--nccl`: the NCCL of every process, with code for both cards: step 1's CUDA 12 build, downloaded or built (stock
+    NCCL built the same way for the host-memory column). PyTorch and vLLM get it through `LD_PRELOAD` and `VLLM_NCCL_SO_PATH`, volta-forever through
     `VF_AUDIT_MAP=libnccl.so.2=...`, in place of its own CUDA 12 NCCL.
   - volta-forever's `vf` on the `PATH` (its `install.sh` puts it in `~/.local/bin`), or `--vf <path>`.
   - `serve` runs `vllm serve` once per card in vLLM's multi-node mode, a "node" per card on this one machine
