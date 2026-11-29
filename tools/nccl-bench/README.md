@@ -21,7 +21,7 @@ too.
 
 Two NCCL builds side by side, under one directory (`NCCL_BUILDS`, default `~/nccl-builds`): `stock`, NVIDIA's NCCL
 2.32.6, and `fork`, this repository's `tools/nccl-drmshare`. Every collective (PyTorch and vLLM call more than
-llama.cpp), your cards' compute capabilities in `NVCC_GENCODE` (as in [docs/nccl.md step 1](../../docs/nccl.md#1-build-the-nccl-fork)):
+llama.cpp), your cards' compute capabilities in `NVCC_GENCODE` (as in [docs/nccl.md step 1](../../docs/nccl.md#1-get-the-nccl-fork-download-it-or-build-it)):
 
 ```bash
 export NCCL_BUILDS=~/nccl-builds
@@ -35,6 +35,8 @@ nvcc -O2 -std=c++17 -arch=native -I$NCCL_BUILDS/fork/include tools/nccl-bench/nc
 ```
 
 (`-arch=native` builds `ncclmp` for the cards in the machine; with two generations list both, `-gencode` as above.)
+For the fork, a downloaded release does as well as a build (step 1 of docs/nccl.md):
+`ln -s <the unpacked archive> $NCCL_BUILDS/fork`, and `ncclmp` built against its `include` and `lib`.
 
 - **PyTorch** for `ddp_bench.py` and `train_gpt.py`: any recent build in a virtual environment (2.14 and 2.15 were
   used; a Tesla V100 needs a CUDA 12 build). The wrappers call `torchrun` from `PATH`, or `TORCHRUN=<venv>/bin/torchrun`.

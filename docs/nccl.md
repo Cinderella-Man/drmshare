@@ -20,9 +20,9 @@
 
 NVIDIA's NCCL moves data between GPUs for CUDA programs. Between two cards that CUDA refuses to pair, like a Tesla V100
 and an RTX 3090 (two GPU generations: no peer access), NCCL has no direct route and goes through host RAM. This page
-builds **a fork of NCCL 2.32.6 with one more transport**: it moves NCCL's data card to card through DRMShare's shared
+sets up **a fork of NCCL 2.32.6 with one more transport**: it moves NCCL's data card to card through DRMShare's shared
 memory, with the cards' copy engines (through Vulkan), while CUDA still sees no peer access. Programs need no change:
-the fork is a drop-in `libnccl.so.2`.
+the fork is a drop-in `libnccl.so.2`, ready-built for download since 2026-11-29 ([step 1](#1-get-the-nccl-fork-download-it-or-build-it)).
 
 ## Results
 
@@ -71,23 +71,54 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 - **DRMShare working on your pair**: its `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, and its copy test passing
   ([volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card, [dmabuf-615.md](dmabuf-615.md) for Turing and newer).
   Check: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints `Y`.
-- **Vulkan on both cards**: the Vulkan loader and NVIDIA's Vulkan driver (`vulkaninfo --summary` lists both GPUs), and
-  the headers to build: `sudo apt install libvulkan-dev`.
-- **A CUDA toolkit that builds for both cards.** A Tesla V100 (sm_70), a Pascal card or a Maxwell card (a GTX 750 Ti is
-  sm_50) needs CUDA 12.x: CUDA 13 dropped Maxwell, Pascal and Volta. Ubuntu's
-  `nvidia-cuda-toolkit` (12.4 on 26.04) works.
+- **Vulkan on both cards**: the Vulkan loader and NVIDIA's Vulkan driver (`vulkaninfo --summary` lists both GPUs). The
+  fork's library needs the loader (`libvulkan1`) even with the transport off; building it needs the headers too:
+  `sudo apt install libvulkan-dev`.
+- **To build the fork or llama.cpp: a CUDA toolkit that builds for both cards.** A Tesla V100 (sm_70), a Pascal card or
+  a Maxwell card (a GTX 750 Ti is sm_50) needs CUDA 12.x: CUDA 13 dropped Maxwell, Pascal and Volta. Ubuntu's
+  `nvidia-cuda-toolkit` (12.4 on 26.04) works. The downloaded fork (step 1) needs none.
 - **A program that uses NCCL**, with one process for all GPUs (llama.cpp) or one process per GPU (PyTorch DDP, vLLM,
   `torchrun`, `mpirun`: [one process per GPU](#one-process-per-gpu-pytorch-vllm-torchrun-mpirun) lists what that needs).
 
-## 1. Build the NCCL fork
+<a id="1-build-the-nccl-fork"></a>
+## 1. Get the NCCL fork: download it, or build it
 
 The fork is pinned here as `tools/nccl-drmshare` ([Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
 branch `2.32.6-drmshare`: twelve commits on NVIDIA's `v2.32.6-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode per pair).
 
+**Download it** (since 2026-11-29): the fork's [releases](https://github.com/Cinderella-Man/nccl-drmshare/releases) carry
+the library built from that commit with every collective, in two builds:
+
+| Archive | GPU code for | Driver |
+|---|---|---|
+| `nccl-drmshare-2.32.6-88ae22c-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-drmshare-2.32.6-88ae22c-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+
+With a Maxwell, Pascal or Volta card in the set, take the CUDA 12 build (CUDA 13 dropped them); with Turing or newer
+cards only, either, and only the CUDA 13 one has Blackwell's code. Both run on x86_64 Linux with glibc 2.35 or newer
+(Ubuntu 22.04 and newer, Debian 12 and newer); DRMShare's `nvidia-drm` needs driver 580, 595 or 615 anyway.
+Both were tested before release on the machines of the tables below, the CUDA 12 build on the Tesla V100 + RTX 3090 +
+RTX 2060 (closed 580), the CUDA 13 build on the RTX 3090s (615) and the RTX 2060 + RTX 3090: every result right, the
+same speed as builds of the same commit made on those machines.
+
+```bash
+R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.6-drmshare.1
+A=nccl-drmshare-2.32.6-88ae22c-cuda12.9-x86_64       # or nccl-drmshare-2.32.6-88ae22c-cuda13.5-x86_64
+wget $R/$A.tar.xz $R/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar xf $A.tar.xz
+export NCCL_DIR=$PWD/$A                              # lib/libnccl.so.2, include/nccl.h
+```
+
+The archive's README lists the cards and drivers again, BUILDINFO how it was built (NVIDIA's CUDA image on Ubuntu
+22.04, [tools/nccl-release/build.sh](../tools/nccl-release/build.sh), which rebuilds it).
+
+**Or build it**, for your cards only:
+
 ```bash
 git submodule update --init --depth 1 tools/nccl-drmshare
-cd tools/nccl-drmshare
-make -j8 src.build NVCC_GENCODE="-gencode=arch=compute_70,code=sm_70 -gencode=arch=compute_86,code=sm_86"
+make -C tools/nccl-drmshare -j8 src.build NVCC_GENCODE="-gencode=arch=compute_70,code=sm_70 -gencode=arch=compute_86,code=sm_86"
+export NCCL_DIR=$PWD/tools/nccl-drmshare/build       # lib/libnccl.so.2, include/nccl.h
 ```
 
 Put your cards' compute capabilities in `NVCC_GENCODE` (5.0 for a GTX 750 Ti, 7.0 for a V100, 7.5 Turing, 8.6 RTX 30,
@@ -96,7 +127,9 @@ Ubuntu's toolkit instead of NVIDIA's (`/usr/local/cuda`), add `CUDA_HOME=/usr CU
 CUDA_INC=/usr/include`, and `CUDARTLIB=cudart` if `/usr/lib/x86_64-linux-gnu/libcudart_static.a` is missing. To build
 only what llama.cpp uses (much faster), add `ONLY_FUNCS="AllReduce Sum f32 * *|AllReduce Sum bf16 * *|SendRecv"`
 (PyTorch and vLLM need more: [one process per GPU](#what-it-needs-beyond-the-one-process-setup)).
-The library lands in `build/lib/libnccl.so.2.32.6`.
+The library lands in `tools/nccl-drmshare/build/lib/libnccl.so.2.32.6`.
+
+The steps below find the fork through `$NCCL_DIR`, downloaded or built.
 
 ## 2. Build llama.cpp with NCCL
 
@@ -106,7 +139,7 @@ which also carries the tensor-parallel changes of [step 3's faster run](#faster-
 
 ```bash
 cmake -S tools/llama.cpp -B tools/llama.cpp/build-cuda -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_CUDA_NCCL=ON \
-  -DNCCL_ROOT=$PWD/tools/nccl-drmshare/build -DCMAKE_CUDA_ARCHITECTURES="70;86"
+  -DNCCL_ROOT=$NCCL_DIR -DCMAKE_CUDA_ARCHITECTURES="70;86"
 cmake --build tools/llama.cpp/build-cuda -j8 --target llama-bench llama-perplexity llama-server
 ```
 
@@ -115,7 +148,7 @@ CMake's output must say `Found NCCL`: without it llama.cpp builds without NCCL, 
 ## 3. Run
 
 ```bash
-export LD_LIBRARY_PATH=$PWD/tools/nccl-drmshare/build/lib
+export LD_LIBRARY_PATH=$NCCL_DIR/lib
 export NCCL_DRMSHARE_TRANSPORT=1
 export NCCL_DRMSHARE_SPLIT_BYTES=4194304    # 2097152 with NCCL_DRMSHARE_ORDER=release
 tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2048 -n 128
@@ -192,7 +225,7 @@ with relaxed ordering the "data ready" mark could be seen before the data. The f
 (one step read early). Check on your own cards:
 
 - **NCCL's own test**, every result compared: build [nccl-tests](https://github.com/NVIDIA/nccl-tests) against the fork
-  (`make MPI=0 NCCL_HOME=$PWD/tools/nccl-drmshare/build`), then `./build/all_reduce_perf -g 2 -b 8K -e 256M -f 2 -n 50 -c 1`:
+  (`make MPI=0 NCCL_HOME=$NCCL_DIR`), then `./build/all_reduce_perf -g 2 -b 8K -e 256M -f 2 -n 50 -c 1`:
   the `#wrong` columns must be 0.
 - **Back to back**: nccl-tests' check starts each checked all-reduce from idle and did not catch the first version's
   bug (0 wrong in 7000 checks). Thousands of all-reduces back to back did: the first version gave 79 424 wrong
@@ -301,7 +334,7 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
 - **PyTorch and vLLM bring their own NCCL** (a pip wheel). Point them at the fork:
 
   ```bash
-  export LD_PRELOAD=$PWD/tools/nccl-drmshare/build/lib/libnccl.so.2
+  export LD_PRELOAD=$NCCL_DIR/lib/libnccl.so.2
   export VLLM_NCCL_SO_PATH=$LD_PRELOAD          # vLLM only: its own NCCL wrapper
   export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
   torchrun --nproc_per_node=2 train.py
