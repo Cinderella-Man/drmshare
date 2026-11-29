@@ -63,6 +63,18 @@ NCCL fork where it is not, plain NCCL through system RAM where neither works. So
 |---|---|
 | [![Running one LLM on two or more NVIDIA GPUs: which setup?](docs/assets/which-setup/inference.png)](docs/assets/which-setup/inference.png) | [![Training on two or more NVIDIA GPUs: which setup?](docs/assets/which-setup/training.png)](docs/assets/which-setup/training.png) |
 
+**Or let your machine answer.** [tools/which-setup.py](tools/which-setup.py) asks the same questions of the machine
+it runs on: each card's generation, where it sits (CPU lanes, the chipset, a switch), BAR1, the IOMMU, the driver,
+whether CUDA offers P2P between each pair now, whether DRMShare's option is loaded. It names the setup for each pair
+and lists the steps, each marked done or to do. It changes nothing; Python 3 and NVIDIA's driver are all it needs.
+
+```bash
+curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
+```
+
+`python3 which-setup.py --test` also copies 64 MiB each way between every pair CUDA offers P2P for and checks every
+byte: CUDA saying "OK" does not prove the data arrives.
+
 ## Which page is yours
 
 | Your cards | Driver | Follow | Tested |
@@ -226,7 +238,7 @@ every pair from this repository and from the P2P guide, side by side. The `not t
 | [docs/troubleshooting.md](docs/troubleshooting.md) | A Tesla V100 in a chipset slot that freezes while another card reads its memory; two cards behind one chipset that cannot reach each other; the machine reset when two cards read each other's memory at once through the chipset; a card on an x1 riser that falls off the bus; the kernel log filling with `dmaAllocMapping_GM107` lines (static BAR1); driver 595's per-card option that misses one card, with a fix. |
 | [docs/test-rig-log.md](docs/test-rig-log.md) | What was run on the test rig on 2026-11-25, in order: what worked, what did not, the dead ends and false alarms, and what the tests do not show. |
 | [benchmarks/llama](benchmarks/llama/README.md) | llama.cpp tensor parallel on the RTX 2060 + RTX 3060: scripts, results on three drivers, and a crash at exit on driver 615. |
-| [tools/](tools) | `p2p_dmabuf.cpp` (the Vulkan test: share, copy both ways, check every word), `staged_baseline.cu` (CUDA through host RAM, the baseline), `keep_busy.cu` (keeps a receiving card out of its idle state), `bar1_probe.cpp` (how much host-visible video memory Vulkan can map), `p2p_iomem.cu` (the P2P guide's I/O-memory route, compared in volta-dmabuf.md), `stale_test.cu` (thousands of NCCL all-reduces back to back, every element checked: [nccl.md](docs/nccl.md)); the changed `nvidia-drm` for 580 and 615, the changed llama.cpp and the NCCL fork as pinned submodules. |
+| [tools/](tools) | `which-setup.py` (which setup fits the cards in this machine: the pictures above as one command), `p2p_dmabuf.cpp` (the Vulkan test: share, copy both ways, check every word), `staged_baseline.cu` (CUDA through host RAM, the baseline), `keep_busy.cu` (keeps a receiving card out of its idle state), `bar1_probe.cpp` (how much host-visible video memory Vulkan can map), `p2p_iomem.cu` (the P2P guide's I/O-memory route, compared in volta-dmabuf.md), `stale_test.cu` (thousands of NCCL all-reduces back to back, every element checked: [nccl.md](docs/nccl.md)); the changed `nvidia-drm` for 580 and 615, the changed llama.cpp and the NCCL fork as pinned submodules. |
 | [scripts/](scripts) | `gpu-usbc-off` (Turing cards: removes the USB-C functions that block the BAR1 resize, [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)). The steps as scripts, for a test machine: `drv-test.sh` (build DRMShare's `nvidia-drm` for the running driver and run every test: D1-D3 in one go), `switch-driver.sh` (another Ubuntu driver branch), `run-driver.sh` (NVIDIA's `.run` installer for branches Ubuntu does not package), `reload-nvidia.sh` (reload with driver keys, without a reboot), `x1-riser-gen1.sh` with its service (keeps cards on x1 risers at a link speed the riser carries), `dflash_add_head.py` (gives a DFlash draft its own embeddings and head, for llama.cpp's tensor split). |
 | [patches/](patches) | `595-per-device-registry-keys.diff`: 615's per-card option lookup for driver 595 ([troubleshooting](docs/troubleshooting.md)). |
 | [tools/nccl-bench](tools/nccl-bench/README.md) | The tools behind the NCCL fork's numbers with one process per GPU: `ncclmp` (NCCL speed and correctness without MPI), PyTorch DDP and GPT training benchmarks, vLLM tensor parallelism with answer hashes, the wrappers that log each run, the suites, and the scripts that make the tables; with the command behind each published table. |
