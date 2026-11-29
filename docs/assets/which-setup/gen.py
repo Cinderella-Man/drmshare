@@ -39,7 +39,7 @@ ZONE = ('<div class="zone"><b>From here on, CUDA P2P is impossible for your card
         'through system RAM.</div><div class="link"></div>')
 
 P2P_MIX = (steps(st('unlock BAR1'), st('USB-C hack for the 20xx card', True), st('patched driver'),
-                 st('shim: CUDA pairs 20xx with 30xx', True), st('stock NCCL, through VRAM')) +
+                 st('shim: CUDA pairs 20xx with 30xx'), st('stock NCCL, through VRAM')) +
            '<div class="what">vLLM on such a pair needs <b style="white-space:nowrap">--attention-backend TRITON_ATTN</b> '
            'and <b style="white-space:nowrap">--dtype float16</b> (FlashAttention needs Ampere; Turing has no bf16).</div>')
 P2P_ONE = ('<div class="plain"><b>RTX 20xx or newer</b> (GeForce):</div>' +
