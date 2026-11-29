@@ -2,9 +2,10 @@
 
 Problems that came up with DRMShare and the programs that use it. The hardware-side problems (a board that does not
 carry peer traffic, a chipset that drops peer reads, the machine reset under heavy reads in both directions) are the
-same as for CUDA P2P and are described in the P2P guide's
+same as for CUDA P2P. The ones memory sharing ran into are below; the P2P guide's
 [troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md)
-and [boards](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md) pages.
+and [boards](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md) pages have
+the CUDA side.
 
 ## A Tesla V100 in a chipset slot freezes (Xid 62) while another card reads its memory
 
@@ -81,6 +82,55 @@ which checks every word: a program that does not check would compute with wrong 
 an outside report on an Intel Z390 with three RTX A2000s (CUDA P2P on the stock driver) lost every write between the
 two cards on the chipset's root ports, while `nvidia-smi topo -p2p r` said `OK` and every pair with the CPU-port card
 was byte-exact ([the P2P guide's issue #5](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/5)).
+
+## The machine resets: `data fabric sync flood`
+
+Seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with DRMShare's `nvidia-drm`, 2026-11-29),
+with the [NCCL fork](nccl.md) and both cards of a pair named in `NCCL_DRMSHARE_NOREAD`: an RTX 3090 behind the chipset
+(PCIe 3.0 x4) and an RTX 2060 (TU104) on CPU lanes.
+
+**Symptom:** the whole machine freezes and resets. The kernel log just stops, with nothing from the kernel before it;
+the machine came back by itself, the cards unharmed. The next boot logs:
+
+```
+x86/amd: Previous system reset reason [0x08000800]: an uncorrected error caused a data fabric sync flood event
+mce: [Hardware Error]: CPU 1: Machine Check: 0 Bank 5: bea0000000000108
+```
+
+(After a normal reboot the first line reads `software wrote 0x6 to reset control register 0xCF9`, with no machine
+check.) To look after a reset:
+
+```bash
+journalctl -k -b | grep -e "reset reason" -e "Machine Check"
+```
+
+**When:** two cards' copy engines read each other's memory at the same time, through the chipset. That is what
+`NCCL_DRMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's memory,
+and neither writes. On the same board, one run each:
+
+| Pair, both cards reading the other's memory at once | Result |
+|---|---|
+| RTX 3090 behind the chipset + RTX 2060 on CPU lanes | **the machine reset** |
+| RTX 3090 behind the chipset + Tesla V100 on CPU lanes | ran its whole test (about 20 s), every result right, at 0.89 GB/s (writing instead: 2.71) |
+| RTX 2060 + Tesla V100, both on CPU lanes (two ports of one split slot) | ran, every result right, at 2.74 GB/s (writing instead: 2.10) |
+
+CUDA P2P reset this board the same way, with the same lines, when both cards' kernels read each other's memory at
+once with many threads each: a pair of the same RTX 2060 (then behind the chipset) and a GTX 1650 SUPER. CUDA's copy
+engines reading both ways at once did not
+([the P2P guide's troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
+
+**Cause:** not known. A sync flood is how an AMD CPU stops when an error on its internal interconnect (the data fabric)
+cannot be recovered; a read whose answer never comes back is a typical way to get one. Both resets on this board had
+reads in both directions through the B550 chipset at once, and both had the RTX 2060 in the pair, so either may be the
+reason. One run is not enough to tell, and the RTX 3090 + V100 shows that not every such pair resets.
+
+**What to do:** when one card of a pair is behind an AMD chipset, have each card write into the other's memory rather
+than both read. With the NCCL fork, never name both cards of such a pair in `NCCL_DRMSHARE_NOREAD`: the value names
+every card whose bus id contains it, so use a part only one card's bus id has (`04:00`), not one every card shares
+(`0000:`). Naming one card, such as a Tesla V100 in a chipset slot
+([above](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)), keeps the large reads to
+one direction. Both reading through the chipset is slow as well (0.89 GB/s above); between two cards on CPU lanes, both
+reading ran clean and faster than writing in its one run. Save your work before trying a new layout.
 
 ## A card on a PCIe x1 riser falls off the bus (Xid 79) when the driver starts it
 

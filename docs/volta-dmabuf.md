@@ -222,8 +222,9 @@ until [ -e $B/ready.01 ] && [ -e $B/ready.10 ]; do sleep 0.05; done; touch $B/go
 grep -h "copies into" $B/a.log $B/b.log
 ```
 
-Leave heavy reads in both directions at once alone: on the Turing rig that reset the machine
-([troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
+Leave heavy reads in both directions at once alone: on the test rig's B550 board they reset the machine, with CUDA
+kernels on the Turing pair and with memory sharing's copy engines on an RTX 3090 + RTX 2060
+([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
 
 For the "through host RAM" column, [`tools/staged_baseline.cu`](../tools/staged_baseline.cu) times CUDA's own
 `cudaMemcpyPeer`, which goes through host RAM for this pair. CUDA 13 cannot build for Volta, so use Ubuntu's
@@ -513,8 +514,9 @@ card behind such a chipset; more cards need CPU lanes.
   was not tested.
 - **The display manager has to be stopped** to swap the module.
 - **Write across, do not read across** in bulk: reads of the other card's memory are slower and drop at large sizes,
-  and heavy reads in both directions at once reset the Turing rig. A V100 in a chipset slot can freeze when another
-  card reads its memory while a program starts or stops on it; in a CPU slot it passed every run
+  and heavy reads in both directions at once reset the B550 test rig
+  ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). A V100 in a chipset slot can
+  freeze when another card reads its memory while a program starts or stops on it; in a CPU slot it passed every run
   ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)).
 - **Opt-in at two levels:** the module option and, for llama.cpp, the environment variable. Both default to off.
 
