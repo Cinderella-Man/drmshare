@@ -90,26 +90,27 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 ## 1. Get the NCCL fork: download it, or build it
 
 The fork is pinned here as `tools/nccl-drmshare` ([Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
-branch `2.32.6-drmshare`: thirteen commits on NVIDIA's `v2.32.6-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode, one for all the cards of a job on a machine).
+branch `2.32.6-drmshare`: fifteen commits on NVIDIA's `v2.32.6-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode, one for all the cards of a job on a machine; where real CUDA P2P works too, P2P for the small lane and read mode for the large one).
 
 **Download it** (since 2026-11-29): the fork's [releases](https://github.com/Cinderella-Man/nccl-drmshare/releases) carry
 the library built from that commit with every collective, in two builds:
 
 | Archive | GPU code for | Driver |
 |---|---|---|
-| `nccl-drmshare-2.32.6-ca307b7-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
-| `nccl-drmshare-2.32.6-ca307b7-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+| `nccl-drmshare-2.32.6-3695c41-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-drmshare-2.32.6-3695c41-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
 
 With a Maxwell, Pascal or Volta card in the set, take the CUDA 12 build (CUDA 13 dropped them); with Turing or newer
 cards only, either, and only the CUDA 13 one has Blackwell's code. Both run on x86_64 Linux with glibc 2.35 or newer
 (Ubuntu 22.04 and newer, Debian 12 and newer); DRMShare's `nvidia-drm` needs driver 580, 595 or 615 anyway.
 Both were tested before release on the machines of the tables below, the CUDA 12 build on the Tesla V100 + RTX 3090 +
-RTX 2060 (closed 580), the CUDA 13 build on the RTX 3090s (615) and the RTX 2060 + RTX 3090: every result right, the
-same speed as builds of the same commit made on those machines.
+RTX 2060 (closed 580), the CUDA 13 build on the RTX 3090s (615, also with the P2P guide's patched driver: real CUDA
+P2P beside DRMShare) and the RTX 2060 + RTX 3090: every result right, the same speed as builds of the same commit made
+on those machines (71 runs for `v2.32.6-drmshare.3`).
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.6-drmshare.2
-A=nccl-drmshare-2.32.6-ca307b7-cuda12.9-x86_64       # or nccl-drmshare-2.32.6-ca307b7-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.6-drmshare.3
+A=nccl-drmshare-2.32.6-3695c41-cuda12.9-x86_64       # or nccl-drmshare-2.32.6-3695c41-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
@@ -167,7 +168,7 @@ tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2
 | `NCCL_DRMSHARE_ORDER` | `readback` (the default since 2026-11-27): after each copy, 4 bytes are read back from the destination (a PCIe read cannot pass the writes before it); **0 wrong on every machine and link tested, slow ones included**; 0.5 % behind `release` in llama.cpp on a V100 + RTX 3090. `release` (the default until then): every card writes its own data into the other, each copy followed by Vulkan's release of that memory to the other device; reads nothing across. **`release` lets wrong data through whenever a link that carries peer writes is slow, in this program or another one on the same machine** (a USB x1 riser, a port running at 2.5 GT/s: [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)), and it did on a GTX 750 Ti behind a chipset ([Maxwell](#maxwell-a-gtx-750-ti-with-an-rtx-3090)). Use it only where every card's link runs at 8 GT/s and x4 or wider, and after the stale-step test ([5](#5-check-that-the-results-are-right)) passed with it on your cards; the fork warns when it sees a slow link on a pair with `release` set. `none`: no ordering, for reproducing the first version's bug only |
 | `NCCL_DRMSHARE_NOREAD=<bus id>` | `readback` only: a card whose memory must not be read by the other card fetches its data itself (slower: its copy engine then works both directions). For a **Tesla V100 in a chipset slot**, which can freeze when another card reads its memory in large bursts ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)): `readback` reads 4 bytes per step there, far from the 1 MiB bursts that stopped it (4 and 64 KiB bursts never did), but that layout was not tested with the read-backs: set it to be sure. `release` never reads across. The bus id from `nvidia-smi --query-gpu=name,pci.bus_id --format=csv`, any unique part of it (`04:00`). **Never name both cards of a pair where one is behind an AMD chipset**: both copy engines then read each other's memory through the chipset at once, and on a B550 board with an RTX 3090 behind the chipset and an RTX 2060 on CPU lanes that reset the machine ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). The value names every card whose bus id contains it, so a part all cards share (`0000:`) names them all. With a Tesla V100 on CPU lanes in the RTX 2060's place the pair ran, but at 0.9 GB/s against 2.7 for writes; between two cards on CPU ports of one split slot, both reading was faster than writing (2.74 against 2.10 GB/s). One run each, 2026-11-29. Since then the fork picks reading by itself where it is faster and both cards sit on CPU ports (`NCCL_DRMSHARE_AUTO_PULL`, next row); setting `NCCL_DRMSHARE_NOREAD` turns that choice off, and yours applies |
 | `NCCL_DRMSHARE_AUTO_PULL=0` | turns off the choice of read or write mode ([read or write mode](#read-or-write-mode-chosen-by-the-fork), on by default since 2026-11-29); every card then writes into the other, as before. `=2`: each pair of cards chooses on its own (the rule until the evening of 2026-11-29: with three or more cards a card may then read on one pair and write on another, slower in a ring). Off as well with `NCCL_DRMSHARE_NOREAD` set, `NCCL_DRMSHARE_CHECK=0` or `NCCL_DRMSHARE_ORDER=release` |
-| `NCCL_DRMSHARE_OVER_P2P` | only where CUDA P2P works too (the P2P guide's patched driver with DRMShare's option in its `nvidia-drm`): `auto` (the default since fork commit `3695c41`, after the pinned commit and release `.2`: build the branch's head until the next release): the large lane takes DRMShare before P2P where the fork chose read mode, the small lane P2P; `0`: P2P first everywhere, as before; `1`: DRMShare first on every pair its check passes (for measuring). Set it the same on every rank ([with real CUDA P2P too](#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)) |
+| `NCCL_DRMSHARE_OVER_P2P` | only where CUDA P2P works too (the P2P guide's patched driver with DRMShare's option in its `nvidia-drm`): `auto` (the default since fork commit `3695c41`, release `v2.32.6-drmshare.3`): the large lane takes DRMShare before P2P where the fork chose read mode, the small lane P2P; `0`: P2P first everywhere, as before; `1`: DRMShare first on every pair its check passes (for measuring). Set it the same on every rank ([with real CUDA P2P too](#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)) |
 | `NCCL_DRMSHARE_CHANNEL_MIX=<d>:<s>` | `d` of every `d+s` channels of the large lane card to card, the other `s` through host memory. Where every card has its own CPU link, `1:3` with `NCCL_MIN_NCHANNELS=4 NCCL_MAX_NCHANNELS=4` made the fork faster than stock NCCL ([both routes at once](#faster-on-cpu-lanes-both-routes-at-once)); unset, every channel goes card to card |
 | `NCCL_DRMSHARE_CHECK=0` | skips the pair check's writes (each card writing 4 MiB into the other before the first connection, [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)); a pair that cannot reach the other then gives wrong results instead of going through host memory |
 | `NCCL_DRMSHARE_BUFFSIZE=<bytes>` | the large lane's Simple buffer: 16 MiB by default since 2026-11-29 (2 MiB steps: 4-10 % faster at large sizes than NCCL's 4 MiB); `0` keeps NCCL's size. Used only when every rank asks for the same size and `NCCL_BUFFSIZE` is not set; the small lane keeps NCCL's |
@@ -473,12 +474,7 @@ runs with the P2P guide's patched driver, the same day):
 On a machine where the P2P guide's patched driver gives real CUDA P2P, the fork can use both: NCCL's P2P for the small
 lane (the GPU's own stores beat a copy engine's start, so answers come out at P2P's speed) and DRMShare in read mode for
 the large lane, where the fork chose read mode ([above](#read-or-write-mode-chosen-by-the-fork)). That is fork commit
-`3695c41` (2026-11-29), newer than the commit pinned here and the prebuilt `v2.32.6-drmshare.2` (`ca307b7`): until the
-next release, build the branch's head, with step 1's build after:
-
-```bash
-git -C tools/nccl-drmshare fetch --depth 1 origin 2.32.6-drmshare && git -C tools/nccl-drmshare checkout FETCH_HEAD
-```
+`3695c41` (2026-11-29): the commit pinned here and the prebuilt `v2.32.6-drmshare.3` ([step 1](#1-build-the-nccl-fork)).
 
 With `NCCL_DRMSHARE_OVER_P2P=auto`, the default:
 
@@ -548,7 +544,9 @@ the same driver load for every row; vLLM 0.34 with Qwen2.5-1.5B (tensor parallel
 - Tested on this one machine (an X570 with a Ryzen 9 5900X, three RTX 3090s), for two hours; the tables are from the
   change on the per-pair choice, and commit `3695c41` itself (on the one mode for all) was run again before release:
   15 runs, the same transports, speeds and answers (vLLM prefill 25,155, training 350M 21,857 against P2P's 20,837),
-  0 wrong.
+  0 wrong. The prebuilt `v2.32.6-drmshare.3` (CUDA 13.5) on the same machine and driver: 17 runs, 0 wrong, all-reduce
+  at 256 MiB 11.00 GB/s against P2P's 8.87, vLLM prefill 25,208 with the same batch-invariant answers, training 350M
+  21,328 against P2P's 20,890, the same deterministic weights.
 
 ## Training a GPT model (PyTorch DDP)
 
