@@ -1,0 +1,4 @@
+// DRMShare (scripts/drmshare-boot): after every dpkg run that apt starts (unattended-upgrades included), rebuild
+// DRMShare's nvidia-drm where the kernel or the NVIDIA driver changed, or go back to the stock nvidia-drm for a kernel
+// where that fails. Silent when nothing changed. Remove with: sudo drmshare-boot uninstall --yes
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/drmshare-boot ]; then /usr/local/sbin/drmshare-boot sync || true; fi"; };

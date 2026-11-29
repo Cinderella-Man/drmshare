@@ -69,7 +69,8 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
   ([P2P guide #6](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/6)), got `via P2P/direct pointer` from the fork, as stock
   NCCL gives. Without `NCCL_DRMSHARE_TRANSPORT=1` (step 3) the fork is stock NCCL anyway.
 - **DRMShare working on your pair**: its `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, and its copy test passing
-  ([volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card, [dmabuf-615.md](dmabuf-615.md) for Turing and newer).
+  ([volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card, [dmabuf-615.md](dmabuf-615.md) for Turing and newer),
+  by hand or at every boot ([boot-install.md](boot-install.md)).
   Check: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints `Y`.
 - **Vulkan on both cards**: the Vulkan loader and NVIDIA's Vulkan driver (`vulkaninfo --summary` lists both GPUs). The
   fork's library needs the loader (`libvulkan1`) even with the transport off; building it needs the headers too:

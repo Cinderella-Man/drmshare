@@ -5,8 +5,8 @@ The same questions as the which-setup pictures (CUDA P2P, DRMShare with its NCCL
 RAM), answered from the machine itself: every NVIDIA card on the PCI bus (also those the driver does not run), each
 card's generation, where it sits on PCIe (CPU lanes, the chipset, a switch), its BAR1 window, the IOMMU, the driver
 branch and its kernel modules, the CUDA toolkits installed, PyTorch, what CUDA offers between each pair right now and
-whether DRMShare's option is loaded. Then the setup that fits, step by step, with what is already done, and the
-commands (Ubuntu's) for what is left. It prints the commands; it never runs them.
+whether DRMShare's option is loaded (by hand, or at every boot). Then the setup that fits, step by step, with what is
+already done, and the commands (Ubuntu's) for what is left. It prints the commands; it never runs them.
 
   python3 which-setup.py                            looks only: changes nothing, installs nothing
   python3 which-setup.py --python ~/venv/bin/python  also checks the PyTorch (and vLLM) in that Python; repeatable
@@ -77,6 +77,17 @@ def sysread(path, default=''):
             return f.read().strip()
     except OSError:
         return default
+
+
+def drmshare_boot():
+    """DRMShare's boot install (its scripts/drmshare-boot): None if it is not installed, else whether the running kernel
+    has its line in /etc/depmod.d/zz-drmshare.conf with the option on in /etc/modprobe.d/drmshare.conf."""
+    conf, opt = sysread('/etc/depmod.d/zz-drmshare.conf'), sysread('/etc/modprobe.d/drmshare.conf')
+    if not conf and not opt:
+        return None
+    field = '^' + re.sub(r'([.+*?(){}|$])', r'[\1]', os.uname().release) + '$'
+    line = any(l.split() == ['override', 'nvidia-drm', field, 'updates/drmshare'] for l in conf.splitlines())
+    return line and 'options nvidia-drm peer_vidmem_dmabuf=1' in opt.splitlines()
 
 
 def mib(n):
@@ -439,6 +450,7 @@ def main():
     driver = m.group(0) if m else ''
     branch = int(m.group(1)) if m else None
     drmshare = sysread('/sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf') == 'Y'
+    boot = drmshare_boot()
     cpuinfo = sysread('/proc/cpuinfo')[:2000]
     intel = 'GenuineIntel' in cpuinfo
     ubuntu = 'ubuntu' in sysread('/etc/os-release').lower()
@@ -464,7 +476,9 @@ def main():
     mods = 'open' if open_modules else 'closed'
     print((f'Driver {driver}, NVIDIA\'s {mods} kernel modules' +
            (f' (CUDA {ver(drv_cuda)} and older)' if drv_cuda else '') if loaded else 'No NVIDIA driver loaded') +
-          f'. DRMShare\'s option (peer_vidmem_dmabuf): {"loaded" if drmshare else "not loaded"}. '
+          f'. DRMShare\'s option (peer_vidmem_dmabuf): ' +
+          ('loaded, installed for every boot' if drmshare and boot else 'loaded by hand (gone after a reboot)'
+           if drmshare else 'not loaded, installed for the next boot' if boot else 'not loaded') + '. '
           f'CPU: {"Intel" if intel else "AMD" if "AuthenticAMD" in cpuinfo else "other"}.\n')
     for g in gpus:
         if g.listed:
@@ -790,6 +804,11 @@ def main():
                   ('closed driver 580 (Volta, Pascal and Maxwell need it)' if old else 'driver 580, 595 or 615') +
                   f' ({DRMSHARE}/blob/main/docs/{page})' +
                   ('' if branch_ok else f'; driver {driver or "none"} ({mods} modules) is loaded now'))
+            print(f'  {"[done]" if boot else "[optional]"} DRMShare\'s nvidia-drm at every boot: its scripts/drmshare-boot '
+                  f'builds it, installs it next to the stock one and keeps it in step with kernel and driver updates '
+                  f'({DRMSHARE}/blob/main/docs/boot-install.md)' +
+                  ('; installed but not loaded yet: reboot' if boot and not drmshare else
+                   '; installed, but not for this kernel: sudo drmshare-boot check' if boot is False else ''))
             noaccess = [g for g in gpus if g.render is False]
             render_ok = False if noaccess else (True if all(g.render for g in known) else None)
             root = os.geteuid() == 0

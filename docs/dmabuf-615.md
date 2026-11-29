@@ -22,7 +22,8 @@ window with the P2P guide's patched driver, 2.93 / 3.28 GB/s): the same PCIe pat
 
 **Experimental.** Verified on 2026-11-24 on one pair (Ubuntu's 615.71.09 open packages; the same pair also on 580 and
 595, see [dmabuf-drivers.md](dmabuf-drivers.md) for every driver version), and with llama.cpp on 2026-11-25 (D4). The changed module is loaded by hand and gone
-after a reboot.
+after a reboot, or installed for every boot with [`scripts/drmshare-boot`](boot-install.md) (on 615: installed and
+loaded through `modprobe` without a reboot; the reboot itself was tested on the closed 580).
 
 ## What changed from the 580 version
 
@@ -127,6 +128,10 @@ cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf
 ```
 
 Expected: `Y`. Undo: reboot (the stock module loads again).
+
+**Or at every boot**, with the display manager left running: [boot-install.md](boot-install.md) builds the same module
+for the installed driver and every kernel (Ubuntu's kernel 7.0 fixes included), installs it next to the stock one and
+rebuilds it after kernel and driver updates. Test it by hand first (D3).
 
 ## D3. Test: each card writes and reads the other's memory
 
@@ -283,7 +288,9 @@ Both ways at once gives 5.62 GB/s, the same as every V100 pair on 580: the x4 ch
 - **An idle receiving card in a narrow slot is slow** (above). Under a real load it is not.
 - **Write across, do not read across** in bulk: reads of the other card's memory are slower, and heavy reads in both
   directions at once reset the Turing rig ([troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
-- **Loaded by hand,** with the display manager stopped. A boot install was not tested.
+- **Loaded by hand,** with the display manager stopped, or at every boot ([boot-install.md](boot-install.md)). On 615
+  the boot install was tested without a reboot (three RTX 3090s: installed, then `nvidia-drm` reloaded through
+  `modprobe` as udev loads it, `Y`, 0 wrong words, uninstalled); its reboot was tested on the closed 580.
 - **Not on Grace systems** (GH200, GB200): 615 itself refuses to map video memory there unless the buffer is
   physically contiguous.
 
@@ -291,11 +298,12 @@ Both ways at once gives 5.62 GB/s, the same as every V100 pair on 580: the x4 ch
 
 - Ada, Hopper and Blackwell cards. 615 runs them on the same driver code, so they should behave the same.
 - This module together with the P2P guide's patched driver (it was built from and loaded with Ubuntu's stock modules).
-- A boot install.
+- The boot install's reboot on 615 (the reload through `modprobe` was tested, [boot-install.md](boot-install.md)).
 
 ## Undo
 
-Reboot: the stock `nvidia-drm` loads again, and the crash settings of D2 are gone. Nothing was installed.
+Reboot: the stock `nvidia-drm` loads again, and the crash settings of D2 are gone. Nothing was installed. With the boot
+install: `sudo drmshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
 
 ## Credits
 

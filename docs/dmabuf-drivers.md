@@ -104,6 +104,10 @@ diff needs (`--depth 2` alone would not, once D1 or V2 has fetched the submodule
 against `uname -r` by `PATCH_MATCH[n]`), as DKMS does: on kernel 7.0, Ubuntu's 615 lists two (see dmabuf-615.md D1),
 Ubuntu's 595 none. Then load and test as in [dmabuf-615.md](dmabuf-615.md) D2 and D3.
 
+To load it at every boot instead, [`scripts/drmshare-boot`](../scripts/drmshare-boot) does the same steps for the
+installed driver (the 580 version below 595, the 615 version from 595 on; the distribution fixes for each kernel) and
+keeps the module in step with kernel and driver updates ([boot-install.md](boot-install.md)).
+
 [`scripts/drv-test.sh`](../scripts/drv-test.sh) does all of it in one go for the running driver (the distribution
 patches, the diff, the build, the module swap and every test); [`scripts/switch-driver.sh`](../scripts/switch-driver.sh)
 and [`scripts/run-driver.sh`](../scripts/run-driver.sh) put another driver version in place first. That is how every

@@ -1,0 +1,7 @@
+#!/bin/sh
+# DRMShare (scripts/drmshare-boot): a kernel or its headers were installed. Installed as
+# /etc/kernel/postinst.d/drmshare and /etc/kernel/header_postinst.d/drmshare; run-parts runs it after "dkms", which
+# builds the stock driver for the new kernel. Builds DRMShare's nvidia-drm for that kernel, or leaves it on the stock
+# one if the build fails. It must never fail: the kernel package runs these hooks with --exit-on-error.
+[ -x /usr/local/sbin/drmshare-boot ] && /usr/local/sbin/drmshare-boot sync --kernel "$1"
+exit 0

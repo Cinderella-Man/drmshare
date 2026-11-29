@@ -285,3 +285,39 @@ came back with `nvidia-modeset`, `rmmod nvidia_drm` first). Expected: `sudo tool
 and a per-card `RMForceStaticBar1=1` for the first card still reaches it (2 GiB on the RTX 2060). Not published as a
 driver branch.
 
+
+## Boot install: after a reboot `peer_vidmem_dmabuf` is missing
+
+**Symptom:** with the boot install ([boot-install.md](boot-install.md)) in place,
+`cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` says `No such file or directory` (the stock `nvidia-drm`
+is loaded), and the kernel log has `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`. The desktop works as
+before; memory sharing does not (the import is refused: `no common memory type`).
+
+**Cause:** that kernel went back to the stock `nvidia-drm`, on purpose. `drmshare-boot check` names the reason; the
+usual ones:
+
+- **The driver changed outside apt** (`dpkg -i`, a `dkms` command by hand, a `.run` installer), so DRMShare's module no
+  longer matched it: the boot check (`drmshare-guard.service`) set it aside before udev loaded the driver. Its line in
+  `/etc/drmshare/fallbacks.log` and `journalctl -b -u drmshare-guard` say what did not match (`version`, `vermagic`,
+  a symbol's version).
+- **A rebuild failed** after a kernel or driver update through apt: the new driver's source is missing
+  (`/usr/src/nvidia-<version>`), the kernel's headers are missing, or the DRMShare change does not apply to a new
+  driver release. The log is `/var/lib/drmshare/sync-<kernel>.log`.
+- **`drmshare=off`** was on the kernel command line once: that kernel stays on the stock module until it is turned on
+  again.
+- **A new kernel booted before its build**: kernels installed outside apt and its kernel hooks.
+
+**Fix:** rebuild for every kernel, then reboot:
+
+```bash
+sudo drmshare-boot sync
+sudo drmshare-boot check
+```
+
+`check` must end in `BOOT INSTALL OK` (after `drmshare=off`: `sudo drmshare-boot install --yes`). If the build fails,
+its log says why; a driver release the change does not apply to stays on the stock module until DRMShare has a
+version for it ([dmabuf-drivers.md](dmabuf-drivers.md)).
+
+**`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u drmshare-guard` says `nvidia-drm is already
+loaded (from the initramfs?)`, the initramfs carries the NVIDIA driver again (a dracut setting removed). Leave it out
+as in [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) and reboot.

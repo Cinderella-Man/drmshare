@@ -1,0 +1,19 @@
+# DRMShare (scripts/drmshare-boot): at every boot, before udev loads the NVIDIA driver, check that DRMShare's
+# nvidia-drm still fits the driver modprobe resolves (kernel, driver version, nvidia-modeset's symbol versions, the
+# signature under Secure Boot). If it does not, or with drmshare=off on the kernel command line, drop this kernel's
+# line in /etc/depmod.d/zz-drmshare.conf and run depmod, so that udev loads the stock nvidia-drm. Needs the NVIDIA
+# driver out of the initramfs (drmshare-boot install refuses otherwise). Uses the root file system only.
+[Unit]
+Description=DRMShare: back to the stock nvidia-drm if the installed one does not fit the driver
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=systemd-udev-trigger.service systemd-modules-load.service sysinit.target
+ConditionPathExists=/etc/depmod.d/zz-drmshare.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/drmshare-boot guard
+
+[Install]
+WantedBy=sysinit.target

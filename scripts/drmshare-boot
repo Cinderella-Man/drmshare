@@ -1,0 +1,535 @@
+#!/bin/bash
+# drmshare-boot: load DRMShare's nvidia-drm at every boot, next to the installed NVIDIA driver, without replacing any
+# of the driver's own files (docs/boot-install.md).
+#
+# How: nvidia-drm alone is built from the installed driver's own source (/usr/src/nvidia-<version>, with the fixes its
+# dkms.conf lists for the kernel) plus the DRMShare change (scripts/boot/*.diff), against the symbols of the
+# nvidia-modeset.ko and nvidia.ko the kernel loads, and put in /lib/modules/<kernel>/updates/drmshare/. One line per kernel in
+# /etc/depmod.d/zz-drmshare.conf makes modprobe (and so udev at boot) take it, and /etc/modprobe.d/drmshare.conf turns
+# the option on. The stock nvidia-drm stays where it is: without the line, the next boot loads it again.
+# Kept in step: a kernel hook and an apt hook rebuild it after kernel and driver updates (or go back to the stock
+# nvidia-drm for a kernel where the rebuild fails), and a boot service checks it before udev loads the driver.
+#
+# Commands:
+#   install [--kernel K] [--option-off] --dry-run|--yes
+#                       build, check and install for kernel K (default: the running kernel), then for every other
+#                       kernel that has the driver, plus the hooks and the boot check. Loads nothing: the next boot
+#                       loads it. Run it from a checkout of the repository.
+#   check [--kernel K]  is it installed, would it load, is it loaded now, with peer_vidmem_dmabuf=Y? One PASS / FAIL /
+#                       WARN line each; the exit status is the number of FAIL lines. Changes nothing; without root it
+#                       cannot read the initramfs (Ubuntu keeps it root-only) and says so.
+#   uninstall --dry-run|--yes
+#                       remove everything install wrote (copies kept in /var/backups/drmshare); the next boot loads
+#                       the stock nvidia-drm. Loads and unloads nothing.
+#   sync [--kernel K]   what the hooks run: rebuild where the kernel or driver changed, back to the stock nvidia-drm
+#                       for a kernel where that fails. Never exits non-zero.
+#   guard               what the boot service runs before udev loads the driver: back to the stock nvidia-drm for
+#                       this kernel if the installed one does not match the driver, or with drmshare=off on the kernel
+#                       command line. Never exits non-zero.
+#   forget --kernel K   what the kernel-removal hook runs: drop that kernel's line and directory.
+#   build K DIR         build DRMShare's nvidia-drm for kernel K into DIR and check it; changes nothing else.
+#   check-module K KO [fast|nosig]
+#                       would module KO load next to the driver modprobe resolves for kernel K? (read-only)
+# Options: --with-p2p (install even when the P2P guide's boot install owns the driver: never tested together).
+# Environment, for tests only: DRMSHARE_ROOT=<a scratch tree with lib/modules and etc> redirects every write and the
+# depmod/modprobe configuration there; SRC=<driver source> instead of /usr/src/nvidia-<version>; DRMSHARE_SB=0|1
+# instead of the machine's Secure Boot state; DRMSHARE_CMDLINE=<file> instead of /proc/cmdline;
+# DRMSHARE_SKIP_INITRAMFS=1 skips install's initramfs check (a test that reloads the module and never reboots).
+set -u
+umask 022
+export LC_ALL=C
+ROOT=${DRMSHARE_ROOT:-}
+HERE=$(dirname "$(readlink -f "$0")")
+SBIN=$ROOT/usr/local/sbin/drmshare-boot
+LIB=$ROOT/usr/local/lib/drmshare
+if [ -r "$HERE/boot/peer-vidmem-dmabuf-615.diff" ]; then DATA=$HERE/boot; else DATA=$LIB; fi
+STATE=$ROOT/var/lib/drmshare
+BACKUPS=$ROOT/var/backups/drmshare
+ETC=$ROOT/etc/drmshare
+CONF=$ETC/boot.conf
+FALLBACKS=$ETC/fallbacks.log
+SUBDIR=updates/drmshare
+DEPMOD_CONF=$ROOT/etc/depmod.d/zz-drmshare.conf
+OPT_CONF=$ROOT/etc/modprobe.d/drmshare.conf
+P2P_DEPMOD=$ROOT/etc/depmod.d/p2p.conf
+MODDIR=$ROOT/lib/modules
+GUARD=drmshare-guard.service
+# file in scripts/boot -> where install puts it, mode
+FILE_MAP=("kernel-postinst:/etc/kernel/postinst.d/drmshare:0755"
+          "kernel-postinst:/etc/kernel/header_postinst.d/drmshare:0755"
+          "kernel-postrm:/etc/kernel/postrm.d/drmshare:0755"
+          "apt-99drmshare:/etc/apt/apt.conf.d/99drmshare:0644"
+          "$GUARD:/etc/systemd/system/$GUARD:0644")
+DATA_FILES=(peer-vidmem-dmabuf-580.diff peer-vidmem-dmabuf-615.diff kernel-postinst kernel-postrm apt-99drmshare "$GUARD")
+KO_RE='\.ko(\.(zst|xz|gz))?$'
+WITH_P2P=no OPTION=1
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+say() { echo "drmshare-boot: $*"; }
+die() { echo "drmshare-boot: ABORT: $*" >&2; exit 1; }
+run() { echo "+ $*"; [ "$DRY" = 1 ] || "$@"; }
+dm() { if [ -n "$ROOT" ]; then depmod -b "$ROOT" -C "$ROOT/etc/depmod.d" "$@"; else depmod "$@"; fi; }
+mp() { if [ -n "$ROOT" ]; then modprobe -d "$ROOT" -C "$ROOT/etc/modprobe.d" "$@"; else modprobe "$@"; fi; }
+kernels() { local k; for k in $(ls "$MODDIR" 2>/dev/null); do [ -d "$MODDIR/$k/kernel" ] && echo "$k"; done; }
+
+# unz <ko> <out>: the module, uncompressed.
+unz() {
+  case $1 in
+    *.zst) zstd -qdc "$1" >"$2" ;; *.xz) xz -dc "$1" >"$2" ;; *.gz) gzip -dc "$1" >"$2" ;; *) cp "$1" "$2" ;;
+  esac
+}
+# ko_exports <ko> [name]: Module.symvers lines for what <ko> exports, with the CRCs stored in it (__kcrctab).
+ko_exports() {
+  local t off sym crc gpl kind
+  t=$(mktemp -d) || return 1
+  unz "$1" "$t/m.ko" && objcopy -O binary --only-section=__kcrctab "$t/m.ko" "$t/crc" 2>/dev/null
+  if [ ! -s "$t/crc" ]; then rm -rf "$t"; return 1; fi
+  gpl=$(nm "$t/m.ko" | awk '$3 ~ /^__ksymtab_gpl_/ {sub(/^__ksymtab_gpl_/, "", $3); print $3}')
+  nm "$t/m.ko" | awk '$3 ~ /^__crc_/ {print $1, substr($3, 7)}' | while read -r off sym; do
+    crc=$(od -A n -t x4 -j $((16#$off)) -N 4 "$t/crc" | tr -d ' ')
+    kind=EXPORT_SYMBOL; grep -qx "$sym" <<<"$gpl" && kind=EXPORT_SYMBOL_GPL
+    printf '0x%s\t%s\t%s\t%s\t\n' "$crc" "$sym" "${2:-nvidia-modeset}" "$kind"
+  done
+  rm -rf "$t"
+}
+# depmod_kver <kernel>: the override's kernel field for that kernel alone. depmod reads the field as an unanchored
+# regular expression (as the P2P guide's p2p-install.sh found): anchor it and bracket each operator character.
+depmod_kver() {
+  case $1 in *[[:space:]\\\[\]^]*) return 1 ;; esac
+  printf '^%s$\n' "$(sed 's/[.+*?(){}|$]/[&]/g' <<<"$1")"
+}
+# resolved <kernel> <module>: the file modprobe loads for <module> (our override included).
+resolved() { mp -S "$1" --show-depends "$2" 2>/dev/null | awk -v m="/$2.ko" '$1 == "insmod" && index($2, m) {print $2}' | tail -1; }
+# stock_modeset <kernel>: the nvidia-modeset.ko the kernel loads (this tool never overrides it): the driver's own, or
+# the P2P guide's boot install. Its directory holds the matching stock nvidia-drm.
+stock_modeset() { local f; f=$(resolved "$1" nvidia-modeset); [ -n "$f" ] && [ -e "$f" ] && echo "$f"; }
+# nv_exports <kernel>: Module.symvers lines for what the kernel's nvidia-modeset and nvidia export (nvidia-drm imports
+# nvKmsKapi* from nvidia-modeset and, on 580, nv_vma_start_write from nvidia).
+nv_exports() { local m f; for m in nvidia-modeset nvidia; do f=$(resolved "$1" $m); [ -e "$f" ] && ko_exports "$f" $m || return 1; done; }
+# deps_now <kernel>: the nvidia-modeset and nvidia files the kernel loads, with size and time. Recorded in MANIFEST at
+# build time; while they are unchanged, the boot check need not read nvidia.ko's 120 MB for its symbol versions.
+deps_now() { local m f; for m in nvidia-modeset nvidia; do f=$(resolved "$1" $m); printf '%s:%s ' "$f" "$(stat -c %s:%Y "$f" 2>/dev/null)"; done; }
+stock_drm() { find "$(dirname "$1")" -maxdepth 1 -regextype posix-extended -regex ".*/nvidia-drm$KO_RE" | head -1; }
+flavour() { case $(modinfo -F license "$(dirname "$1")"/nvidia.ko* 2>/dev/null | head -1) in NVIDIA) echo closed ;; *) echo open ;; esac; }
+owned_by_p2p() { [[ $1 == */updates/p2p/* ]]; }
+secure_boot() {
+  [ -n "${DRMSHARE_SB:-}" ] && { [ "$DRMSHARE_SB" = 1 ]; return; }
+  grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown 2>/dev/null && return 0
+  mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'
+}
+MOK_KEY=/var/lib/shim-signed/mok/MOK.priv MOK_CERT=/var/lib/shim-signed/mok/MOK.der   # the keys Ubuntu's DKMS uses
+initramfs_has_nvidia() { lsinitramfs "/boot/initrd.img-$1" 2>/dev/null | grep -qE '(^|/)nvidia(-drm|-modeset|-uvm|-peermem)?\.ko'; }
+OMIT_HELP="  echo 'omit_drivers+=\" nvidia nvidia-drm nvidia-modeset nvidia-uvm nvidia-peermem \"' | sudo tee /etc/dracut.conf.d/90-omit-nvidia.conf
+  sudo update-initramfs -u -k"
+
+# check_module <kernel> <ko> [fast|nosig]: every reason the module would not load, or would not be DRMShare's.
+# 0 = all fine. fast: skip the scan of all imports (the boot guard); nosig: skip the signature (before signing).
+check_module() {
+  local k=$1 ko=$2 fast= nosig= bad=0 crcbad ms v lic slic want got t sym crc s
+  case ${3:-} in fast) fast=1 ;; nosig) nosig=1 ;; esac
+  [ -e "$ko" ] || { echo "FAIL $ko does not exist"; return 1; }
+  ms=$(stock_modeset "$k") || { echo "FAIL no nvidia-modeset for $k: the driver is not installed for this kernel"; return 1; }
+  v=$(modinfo -F version "$ms")
+  got=$(modinfo -F vermagic "$ko" | awk '{print $1}')
+  [ "$got" = "$k" ] && echo "ok   vermagic $k" || { echo "FAIL vermagic $got, kernel $k"; bad=1; }
+  got=$(modinfo -F version "$ko")
+  [ "$got" = "$v" ] && echo "ok   version $v, as $ms" ||
+    { echo "FAIL version $got, the driver's nvidia-modeset is $v (nvidia-drm would refuse: Version mismatch)"; bad=1; }
+  modinfo -F parm "$ko" | grep -q '^peer_vidmem_dmabuf:' && echo "ok   has peer_vidmem_dmabuf" ||
+    { echo "FAIL no peer_vidmem_dmabuf parameter: not DRMShare's nvidia-drm"; bad=1; }
+  s=$(stock_drm "$ms")
+  if [ -n "$s" ]; then
+    lic=$(modinfo -F license "$ko"); slic=$(modinfo -F license "$s")
+    [ "$lic" = "$slic" ] && echo "ok   license '$lic', as the stock nvidia-drm (the same source flavour)" ||
+      { echo "FAIL license '$lic', the stock nvidia-drm has '$slic' (built from the open source for the closed driver, or the reverse)"; bad=1; }
+  fi
+  t=$(mktemp -d) || return 1
+  if [ -n "$fast" ] && grep -qxF "deps=$(deps_now "$k")" "$(dirname "$ko")/MANIFEST" 2>/dev/null; then
+    echo "ok   nvidia-modeset and nvidia are the files it was built and checked against"
+  else
+    nv_exports "$k" >"$t/ms" || { echo "FAIL the driver's nvidia-modeset or nvidia has no symbol CRCs"; rm -rf "$t"; return 1; }
+    mp --dump-modversions "$ko" 2>/dev/null >"$t/imp"
+    crcbad=0
+    while read -r crc sym; do
+      want=$(awk -v s="$sym" '$2 == s {print $1}' "$t/ms")
+      [ -n "$want" ] || continue
+      [ "$want" = "$crc" ] || { echo "FAIL $sym: the module expects $crc, the driver exports $want (disagrees about version)"; crcbad=1; }
+    done <"$t/imp"
+    [ $crcbad = 1 ] && bad=1 || echo "ok   the symbol versions of nvidia-modeset and nvidia match"
+  fi
+  if [ -z "$fast" ] && [ -r "$MODDIR/$k/build/Module.symvers" ]; then
+    cat "$MODDIR/$k/build/Module.symvers" "$t/ms" >"$t/all"
+    awk 'NR == FNR {c[$2] = $1; next} !($2 in c) {print "FAIL unknown symbol " $2; next}
+         c[$2] != $1 {print "FAIL " $2 ": the module expects " $1 ", the kernel exports " c[$2]}' "$t/all" "$t/imp" >"$t/res"
+    if [ -s "$t/res" ]; then cat "$t/res"; bad=1; else echo "ok   all $(wc -l <"$t/imp") imports resolve with matching CRCs"; fi
+  fi
+  if [ -z "$nosig" ] && secure_boot; then
+    [ -n "$(modinfo -F signer "$ko")" ] && echo "ok   signed by $(modinfo -F signer "$ko")" ||
+      { echo "FAIL Secure Boot is on and the module is not signed"; bad=1; }
+  fi
+  rm -rf "$t"
+  return $bad
+}
+
+# build <kernel> <dir>: nvidia-drm with the DRMShare change, against the kernel's resolved nvidia-modeset.
+build() {
+  local k=$1 out=$2 ms v major diff src w i p m log
+  ms=$(stock_modeset "$k") || { echo "no nvidia-modeset for $k: the driver is not installed for this kernel"; return 1; }
+  v=$(modinfo -F version "$ms"); major=${v%%.*}
+  if ! [ "$major" -ge 580 ] 2>/dev/null; then echo "driver $v: older than 580, not supported"; return 1
+  elif [ "$major" -lt 595 ]; then diff=$DATA/peer-vidmem-dmabuf-580.diff
+  else diff=$DATA/peer-vidmem-dmabuf-615.diff; fi
+  [ -r "$diff" ] || { echo "missing $diff"; return 1; }
+  src=${SRC:-/usr/src/nvidia-$v}
+  [ -d "$src/nvidia-drm" ] || { echo "no driver source in $src (Ubuntu: the nvidia-kernel-source package of $v, or the nvidia-dkms one)"; return 1; }
+  [ -d "$MODDIR/$k/build/include" ] || { echo "no kernel headers for $k (linux-headers-$k)"; return 1; }
+  mkdir -p "$out" && w=$(mktemp -d "$out/.build.XXXXXX") || return 1
+  log=$out/build.log
+  ( echo "driver $v ($(flavour "$ms")), kernel $k, nvidia-modeset $ms, source $src, change ${diff##*/}"
+    cp -a "$src" "$w/src" && cd "$w/src" || exit 1
+    [ -f dkms.conf ] || : >dkms.conf
+    for i in $(grep -o -E '^PATCH\[[0-9]+\]' dkms.conf | grep -o -E '[0-9]+'); do
+      p=$(sed -n "s/^PATCH\[$i\]=[\"']\(.*\)[\"']$/\1/p" dkms.conf)
+      m=$(sed -n "s/^PATCH_MATCH\[$i\]=[\"']\(.*\)[\"']$/\1/p" dkms.conf)
+      if [ -z "$m" ] || [[ $k =~ $m ]]; then patch -p1 -s <"patches/$p" && echo "distribution fix: $p" || exit 1; fi
+    done
+    patch -p2 -s --dry-run <"$diff" >/dev/null && patch -p2 -s <"$diff" || { echo "the DRMShare change does not apply to $v"; exit 1; }
+    nv_exports "$k" >"$w/nvidia.symvers" || { echo "no symbol CRCs in the driver's nvidia-modeset or nvidia"; exit 1; }
+    # nvidia-drm alone runs only its own conftests, but shares headers with the other modules (580's common/inc/nv-mm.h
+    # needs nvidia's vm_flags test): run every module's conftests, as a full build does (make drops duplicates).
+    grep -hE '^[[:space:]]*NV_CONFTEST_[A-Z]+_COMPILE_TESTS[[:space:]]*\+=' ./*/*.Kbuild ./*/*.mk 2>/dev/null | sort -u >>nvidia-drm/nvidia-drm.Kbuild
+    make -j"$(nproc)" SYSSRC="$MODDIR/$k/build" NV_KERNEL_MODULES=nvidia-drm \
+      KBUILD_EXTRA_SYMBOLS="$w/nvidia.symvers" modules || exit 1
+  ) >"$log" 2>&1
+  if [ $? != 0 ] || [ ! -f "$w/src/nvidia-drm.ko" ]; then
+    echo "build failed: $(grep -m3 -E 'error|does not|no symbol' "$log" | tr '\n' ' ')(log: $log)"; rm -rf "$w"; return 1
+  fi
+  cp "$w/src/nvidia-drm.ko" "$out/nvidia-drm.ko"
+  printf 'kernel=%s\ndriver=%s\nflavour=%s\nmodeset=%s\nsource=%s\nchange=%s\nchange_sha256=%s\nbuilt=%s\ndeps=%s\n' "$k" "$v" \
+    "$(flavour "$ms")" "$ms" "$src" "${diff##*/}" "$(sha256sum "$diff" | cut -d' ' -f1)" "$(date -Is)" "$(deps_now "$k")" >"$out/MANIFEST"
+  rm -rf "$w"
+  check_module "$k" "$out/nvidia-drm.ko" nosig
+}
+
+sign() {
+  local k=$1 ko=$2 hash
+  secure_boot || return 0
+  { [ -r "$MOK_KEY" ] && [ -r "$MOK_CERT" ]; } || { echo "Secure Boot is on and there is no MOK in /var/lib/shim-signed/mok"; return 1; }
+  mokutil --test-key "$MOK_CERT" 2>/dev/null | grep -q 'already enrolled' || { echo "the MOK is not enrolled yet"; return 1; }
+  hash=$(sed -n 's/^CONFIG_MODULE_SIG_HASH="\(.*\)"/\1/p' "$MODDIR/$k/build/.config")
+  if command -v kmodsign >/dev/null; then kmodsign "${hash:-sha512}" "$MOK_KEY" "$MOK_CERT" "$ko"
+  else "$MODDIR/$k/build/scripts/sign-file" "${hash:-sha512}" "$MOK_KEY" "$MOK_CERT" "$ko"; fi
+}
+
+# the override lines without the one for <kernel>; has_line; write_line; drop_line
+lines_except() { [ -r "$DEPMOD_CONF" ] && awk -v f="$(depmod_kver "$1")" '!($1 == "override" && $3 == f)' "$DEPMOD_CONF"; }
+has_line() { [ -r "$DEPMOD_CONF" ] && awk -v f="$(depmod_kver "$1")" '$1 == "override" && $3 == f {x = 1} END {exit !x}' "$DEPMOD_CONF"; }
+write_line() {
+  local k=$1 t
+  t=$(lines_except "$k"; echo "override nvidia-drm $(depmod_kver "$k") $SUBDIR")
+  mkdir -p "$(dirname "$DEPMOD_CONF")"
+  { grep -q '^# Written by drmshare-boot' <<<"$t" || cat <<EOF
+# Written by drmshare-boot (DRMShare). One line per kernel: that kernel loads DRMShare's nvidia-drm from $SUBDIR.
+# The kernel field is a regular expression ([.] and [+] stand for the characters). Named zz- so that it is read after
+# the P2P guide's p2p.conf: the last override read wins (depmod.d(5)). Remove with: sudo drmshare-boot uninstall --yes
+EOF
+    printf '%s\n' "$t"; } >"$DEPMOD_CONF.new" && mv "$DEPMOD_CONF.new" "$DEPMOD_CONF"
+}
+drop_line() { if has_line "$1"; then lines_except "$1" >"$DEPMOD_CONF.new" && mv "$DEPMOD_CONF.new" "$DEPMOD_CONF"; fi; }
+# fallback <kernel> <reason>: back to the stock nvidia-drm for that kernel. Dropping the line is not enough: depmod
+# prefers updates/ to the kernel's own directories (Ubuntu's "search updates ubuntu built-in"), so a module left in
+# updates/drmshare would still win over a stock module in kernel/. It is renamed to nvidia-drm.ko.off (depmod skips
+# it; same file system, so the boot guard can do it before /var is mounted), with the reason next to it, and the
+# fallback is logged in /etc/drmshare/fallbacks.log.
+fallback() {
+  local k=$1 d=$MODDIR/$1/$SUBDIR
+  say "kernel $k: back to the stock nvidia-drm: $2"
+  drop_line "$k"
+  if [ -e "$d/nvidia-drm.ko" ]; then mv -f "$d/nvidia-drm.ko" "$d/nvidia-drm.ko.off" && echo "$(date -Is) $2" >>"$d/REASON"; fi
+  dm -a "$k" 2>/dev/null
+  mkdir -p "$ETC" && echo "$(date -Is) $k: $2" >>"$FALLBACKS"
+}
+# put <kernel> <dir>: install a built and checked module from <dir> for <kernel>, and verify modprobe takes it.
+put() {
+  local k=$1 b=$2 f
+  run mkdir -p "$MODDIR/$k/$SUBDIR"
+  run rm -f "$MODDIR/$k/$SUBDIR/nvidia-drm.ko.off" "$MODDIR/$k/$SUBDIR/REASON"
+  run install -m 0644 "$b/nvidia-drm.ko" "$b/MANIFEST" "$MODDIR/$k/$SUBDIR/"
+  echo "+ write the line for $k in $DEPMOD_CONF"
+  [ "$DRY" = 1 ] || write_line "$k"
+  run dm -a "$k" || return 1
+  [ "$DRY" = 1 ] && return 0
+  f=$(resolved "$k" nvidia-drm)
+  [[ $f == */$SUBDIR/nvidia-drm.ko ]] || { echo "modprobe resolves nvidia-drm to $f, not $SUBDIR"; return 1; }
+}
+# preflight <kernel> <nvidia-modeset>: what install refuses.
+preflight() {
+  local k=$1 ms=$2 others t
+  if owned_by_p2p "$ms" && [ "$WITH_P2P" != yes ]; then
+    echo "the P2P guide's boot install owns the NVIDIA modules for $k ($ms). DRMShare with its patched driver was never
+tested, and its p2p-check.sh would FAIL on nvidia-drm. --with-p2p installs anyway"
+    return 1
+  fi
+  others=$(grep -HnE '^[[:space:]]*override[[:space:]]+nvidia[-_]drm[[:space:]]' "$ROOT"/etc/depmod.d/*.conf "$ROOT"/run/depmod.d/*.conf \
+             "$ROOT"/usr/local/lib/depmod.d/*.conf "$ROOT"/usr/lib/depmod.d/*.conf "$ROOT"/lib/depmod.d/*.conf 2>/dev/null |
+           grep -v -F -e "$DEPMOD_CONF:" -e "$P2P_DEPMOD:")
+  [ -z "$others" ] || { echo "another depmod.d override of nvidia-drm: $others"; return 1; }
+  if grep -hqE '^[[:space:]]*(install|remove)[[:space:]]+nvidia[-_]drm' "$ROOT"/etc/modprobe.d/*.conf "$ROOT"/usr/lib/modprobe.d/*.conf "$ROOT"/lib/modprobe.d/*.conf 2>/dev/null; then
+    echo "a modprobe.d install/remove command for nvidia-drm would bypass the module file"; return 1
+  fi
+  if [ -z "$ROOT" ] && [ "${DRMSHARE_SKIP_INITRAMFS:-0}" != 1 ] && initramfs_has_nvidia "$k"; then
+    echo "the initramfs of $k carries the NVIDIA driver, so the stock nvidia-drm would load from it before the root file
+system (and before this tool's boot check). Leave the driver out of the initramfs (docs/machine-setup.md step 3):
+$OMIT_HELP $k"
+    return 1
+  fi
+  for t in make gcc patch nm objcopy od zstd modinfo depmod flock; do command -v $t >/dev/null || { echo "missing tool: $t"; return 1; }; done
+  if secure_boot && { [ ! -r "$MOK_KEY" ] || ! mokutil --test-key "$MOK_CERT" 2>/dev/null | grep -q 'already enrolled'; }; then
+    echo "Secure Boot is on: the module must be signed with an enrolled MOK. Create and enroll Ubuntu's (the one DKMS uses):
+  sudo update-secureboot-policy --new-key && sudo update-secureboot-policy --enroll-key
+then reboot, enroll it in MokManager, and run this again"
+    return 1
+  fi
+}
+
+install_files() {
+  local h src dst mode f
+  echo "+ write $CONF (WITH_P2P=$WITH_P2P OPTION=$OPTION)"
+  [ "$DRY" = 1 ] || { mkdir -p "$ETC" && printf 'WITH_P2P=%s\nOPTION=%s\n' "$WITH_P2P" "$OPTION" >"$CONF"; }
+  [ "$(readlink -f "$0")" = "$(readlink -f "$SBIN" 2>/dev/null)" ] || run install -D -m 0755 "$0" "$SBIN"
+  if [ "$(readlink -f "$DATA")" != "$(readlink -f "$LIB" 2>/dev/null)" ]; then
+    run mkdir -p "$LIB"
+    for f in "${DATA_FILES[@]}"; do run install -m 0644 "$DATA/$f" "$LIB/$f"; done
+  fi
+  for h in "${FILE_MAP[@]}"; do
+    IFS=: read -r src dst mode <<<"$h"
+    run install -D -m "$mode" "$DATA/$src" "$ROOT$dst"
+  done
+  [ -n "$ROOT" ] || { run systemctl daemon-reload; run systemctl enable "$GUARD"; }
+}
+
+cmd_install() {
+  local k b ms bk f
+  k=${KERNEL:-$(uname -r)}
+  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root"
+  [ -d "$MODDIR/$k/kernel" ] || die "kernel $k is not installed"
+  depmod_kver "$k" >/dev/null || die "kernel version '$k' cannot be named alone in a depmod.d line"
+  ms=$(stock_modeset "$k") || die "no NVIDIA driver installed for $k"
+  [ "$DRY" = 1 ] || { mkdir -p "$STATE" && exec 9>"$STATE/lock" && flock 9; }
+  echo "== preflight: kernel $k, driver $(modinfo -F version "$ms") ($(flavour "$ms")), $ms"
+  preflight "$k" "$ms" || die "nothing changed"
+  if [ "$DRY" = 1 ]; then b=$(mktemp -d /var/tmp/drmshare-dry.XXXXXX); else b=$STATE/build/$k; fi
+  echo "== build into $b (about 10-30 s)"
+  build "$k" "$b" || die "nothing changed (log: $b/build.log)"
+  sign "$k" "$b/nvidia-drm.ko" || die "signing failed; nothing changed"
+  if secure_boot; then check_module "$k" "$b/nvidia-drm.ko" | grep -E 'FAIL|signed'; [ "${PIPESTATUS[0]}" = 0 ] || die "nothing changed"; fi
+  bk=$BACKUPS/$(date +%Y%m%d-%H%M%S)
+  echo "== backup of what this replaces, to $bk"
+  run mkdir -p "$bk"
+  for f in "$DEPMOD_CONF" "$OPT_CONF"; do [ -e "$f" ] && run cp -a "$f" "$bk/"; done
+  [ -d "$MODDIR/$k/$SUBDIR" ] && run cp -a "$MODDIR/$k/$SUBDIR" "$bk/$k"
+  echo "== install"
+  [ -e "$ETC/off-$k" ] && run rm -f "$ETC/off-$k"
+  if [ ! -e "$OPT_CONF" ] || ! grep -qx "options nvidia-drm peer_vidmem_dmabuf=$OPTION" "$OPT_CONF"; then
+    echo "+ write $OPT_CONF (peer_vidmem_dmabuf=$OPTION)"
+    [ "$DRY" = 1 ] || { mkdir -p "$(dirname "$OPT_CONF")"; cat >"$OPT_CONF" <<EOF
+# Written by drmshare-boot (DRMShare). DRMShare's nvidia-drm ($SUBDIR) reads this; the stock nvidia-drm ignores it
+# with a warning ("unknown parameter 'peer_vidmem_dmabuf' ignored"). Remove with: sudo drmshare-boot uninstall --yes
+options nvidia-drm peer_vidmem_dmabuf=$OPTION
+EOF
+    }
+  fi
+  put "$k" "$b" || { fallback "$k" "install could not be verified"; die "back to the stock nvidia-drm for $k"; }
+  install_files
+  if [ "$DRY" = 1 ]; then rm -rf "$b"; echo "(dry run: nothing changed)"; exit 0; fi
+  echo "== verify"
+  mp -S "$k" --show-depends nvidia-drm | tail -1
+  for f in $(kernels); do
+    [ "$f" = "$k" ] && continue
+    stock_modeset "$f" >/dev/null || continue
+    echo "== kernel $f has the driver too"
+    sync_one "$f"
+    has_line "$f" && echo "kernel $f: DRMShare's nvidia-drm in place" || echo "kernel $f keeps the stock nvidia-drm"
+  done
+  echo "INSTALLED for $k. The running nvidia-drm is unchanged: reboot, then run: sudo drmshare-boot check"
+}
+
+# sync_one <kernel>: bring one kernel in step.
+sync_one() {
+  local k=$1 ms ko=$MODDIR/$1/$SUBDIR/nvidia-drm.ko b v key log=$STATE/sync-$1.log
+  [ -e "$ETC/off-$k" ] && return 0
+  ms=$(stock_modeset "$k") || { has_line "$k" && fallback "$k" "no NVIDIA driver for this kernel any more"; return 0; }
+  if owned_by_p2p "$ms" && [ "$WITH_P2P" != yes ]; then
+    has_line "$k" && fallback "$k" "the P2P guide's boot install owns the NVIDIA modules now"
+    return 0
+  fi
+  # Every kernel with the driver gets DRMShare's nvidia-drm (a new kernel too); nothing to do where it fits.
+  if has_line "$k" && check_module "$k" "$ko" >/dev/null 2>&1; then return 0; fi
+  # Rebuild, unless this exact situation (driver build, headers, source, change) already failed once: the apt hook
+  # runs this after every dpkg run.
+  v=$(modinfo -F version "$ms")
+  key="$v $(modinfo -F srcversion "$ms") headers:$([ -d "$MODDIR/$k/build/include" ] && echo y)"
+  key+=" source:$(stat -c %Y "${SRC:-/usr/src/nvidia-$v}/nvidia-drm" 2>/dev/null) change:$(cat "$DATA"/*.diff 2>/dev/null | sha256sum | cut -c1-12)"
+  [ -e "$STATE/failed-$k" ] && [ "$(cat "$STATE/failed-$k")" = "$key" ] && return 0
+  b=$STATE/build/$k
+  if build "$k" "$b" >"$log" 2>&1 && sign "$k" "$b/nvidia-drm.ko" >>"$log" 2>&1 &&
+     check_module "$k" "$b/nvidia-drm.ko" >>"$log" 2>&1 && put "$k" "$b" >>"$log" 2>&1; then
+    rm -f "$STATE/failed-$k"
+    say "kernel $k: DRMShare's nvidia-drm built for driver $v; the next boot of $k loads it"
+  else
+    echo "$key" >"$STATE/failed-$k"
+    if has_line "$k" || [ -d "$MODDIR/$k/$SUBDIR" ]; then fallback "$k" "rebuild for driver $v failed ($log)"
+    else say "kernel $k: stays on the stock nvidia-drm: $(grep -m1 -E 'FAIL|failed|no |missing|does not' "$log")"; fi
+  fi
+}
+cmd_sync() {
+  local k
+  [ -e "$CONF" ] || exit 0      # not installed (a hook left behind): nothing to do
+  mkdir -p "$STATE" && exec 9>"$STATE/lock" && flock 9
+  if [ -n "$KERNEL" ]; then [ -d "$MODDIR/$KERNEL/kernel" ] && sync_one "$KERNEL"
+  else for k in $(kernels); do sync_one "$k"; done; fi
+  exit 0
+}
+cmd_guard() {
+  local k r
+  k=$(uname -r)
+  has_line "$k" || exit 0
+  if [ -z "$ROOT" ] && [ -d /sys/module/nvidia_drm ]; then
+    say "nvidia-drm is already loaded (from the initramfs?), so this check comes too late; see: sudo drmshare-boot check"; exit 0
+  fi
+  if grep -qw "drmshare=off" "${DRMSHARE_CMDLINE:-/proc/cmdline}"; then
+    fallback "$k" "drmshare=off on the kernel command line"
+    mkdir -p "$ETC" && date -Is >"$ETC/off-$k"
+    say "kernel $k stays on the stock nvidia-drm until: sudo drmshare-boot install --yes"
+    exit 0
+  fi
+  if ! r=$(check_module "$k" "$MODDIR/$k/$SUBDIR/nvidia-drm.ko" fast 2>&1); then
+    fallback "$k" "the installed module does not match the driver: $(grep -m1 FAIL <<<"$r")"
+    say "this boot loads the stock nvidia-drm. Rebuild with: sudo drmshare-boot sync"
+  fi
+  exit 0
+}
+cmd_forget() {
+  local k=${KERNEL:?--kernel}
+  [ -e "$CONF" ] || exit 0
+  drop_line "$k"
+  rm -rf "${MODDIR:?}/$k/$SUBDIR" "$STATE/build/$k" "$STATE/failed-$k" "$STATE/sync-$k.log" "$ETC/off-$k"
+  rmdir "$MODDIR/$k/updates" "$MODDIR/$k" 2>/dev/null
+  exit 0
+}
+
+cmd_check() {
+  local k ms fails=0 f h src dst mode missing= ko r ld sv opt loaded k2 ours next=
+  pass() { echo "PASS $*"; }; fail() { echo "FAIL $*"; fails=$((fails + 1)); }; warn() { echo "WARN $*"; }; info() { echo "INFO $*"; }
+  k=${KERNEL:-$(uname -r)}
+  ms=$(stock_modeset "$k") || { echo "FAIL no NVIDIA driver installed for kernel $k"; exit 1; }
+  ko=$MODDIR/$k/$SUBDIR/nvidia-drm.ko
+  echo "== kernel $k, driver $(modinfo -F version "$ms") ($(flavour "$ms")), nvidia-modeset $ms"
+  loaded=; [ -z "$ROOT" ] && [ "$k" = "$(uname -r)" ] && [ -d /sys/module/nvidia_drm ] && loaded=1
+  if [ ! -e "$CONF" ] && [ ! -e "$DEPMOD_CONF" ] && [ ! -e "$OPT_CONF" ]; then
+    fail "not installed for boot (no $CONF): sudo scripts/drmshare-boot install --yes"
+    if [ -n "$loaded" ] && [ "$(cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf 2>/dev/null)" = Y ]; then
+      info "DRMShare's nvidia-drm is loaded now with peer_vidmem_dmabuf=Y, by hand: a reboot loads the stock one"
+    fi
+    echo "$fails FAIL"; exit $fails
+  fi
+  for h in "${FILE_MAP[@]}"; do IFS=: read -r src dst mode <<<"$h"; [ -e "$ROOT$dst" ] || missing+=" $dst"; done
+  [ -x "$SBIN" ] || missing+=" ${SBIN#"$ROOT"}"
+  [ -n "$ROOT" ] || systemctl is-enabled -q "$GUARD" 2>/dev/null || missing+=" (the $GUARD is not enabled)"
+  [ -z "$missing" ] && pass "installed: ${SBIN#"$ROOT"}, the boot check ($GUARD), the kernel and apt hooks" ||
+    fail "missing:$missing (sudo scripts/drmshare-boot install --yes puts them back)"
+  opt=$(grep -E '^options nvidia-drm peer_vidmem_dmabuf=' "$OPT_CONF" 2>/dev/null | tail -1)
+  if [ "$opt" = "options nvidia-drm peer_vidmem_dmabuf=1" ]; then pass "$OPT_CONF: peer_vidmem_dmabuf=1"
+  elif [ "$opt" = "options nvidia-drm peer_vidmem_dmabuf=0" ]; then warn "$OPT_CONF: peer_vidmem_dmabuf=0 (installed with --option-off: the module behaves as the stock one)"
+  else fail "$OPT_CONF has no peer_vidmem_dmabuf line"; fi
+  [ -e "$ETC/off-$k" ] && fail "turned off for $k by drmshare=off on the kernel command line ($(cat "$ETC/off-$k")); sudo drmshare-boot install --yes turns it on again"
+  if has_line "$k"; then pass "$DEPMOD_CONF has the line for $k"
+  else
+    fail "$DEPMOD_CONF has no line for $k: this kernel loads the stock nvidia-drm"
+    [ -s "$FALLBACKS" ] && grep -F " $k: " "$FALLBACKS" | tail -1 | sed 's/^/     last fallback: /'
+    [ -e "$ETC/off-$k" ] || echo "     rebuild and put it back: sudo drmshare-boot sync   (or: sudo drmshare-boot install --yes)"
+  fi
+  f=$(resolved "$k" nvidia-drm); ours=
+  [[ $f == */$SUBDIR/nvidia-drm.ko ]] && { ours=1; pass "modprobe takes $f"; } || fail "modprobe takes ${f:-nothing} for nvidia-drm, not $SUBDIR"
+  if [ -e "$ko" ]; then
+    if r=$(check_module "$k" "$ko" 2>&1); then
+      [ -n "$ours" ] && next=1
+      pass "the installed module fits the driver: $(sed -n 's/^ok   //p' <<<"$r" | sed 's/ (the same source flavour)//' | paste -sd ';' | sed 's/;/; /g')"
+    else
+      fail "the installed module does not fit the driver (the boot check would fall back to the stock nvidia-drm):"
+      grep FAIL <<<"$r" | head -5 | sed 's/^/     /'
+      [ "$(grep -c FAIL <<<"$r")" -le 5 ] || echo "     ... and $(($(grep -c FAIL <<<"$r") - 5)) more"
+    fi
+  elif [ -e "$ko.off" ]; then fail "the module for $k was set aside ($ko.off): $(tail -1 "$(dirname "$ko")/REASON" 2>/dev/null)"
+  else fail "no module in $MODDIR/$k/$SUBDIR"; fi
+  if [ -n "$loaded" ]; then
+    ld=$(cat /sys/module/nvidia_drm/srcversion 2>/dev/null); sv=$(modinfo -F srcversion "$ko" 2>/dev/null)
+    if [ -n "$sv" ] && [ "$ld" = "$sv" ]; then pass "loaded now: the installed module (srcversion $ld)"
+    else fail "loaded now: another nvidia-drm (srcversion $ld; the installed one is ${sv:-missing})$([ -n "$next" ] && echo ': the next boot loads the installed one')"; fi
+    r=$(cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf 2>/dev/null)
+    if [ "$r" = Y ]; then pass "peer_vidmem_dmabuf=Y: memory sharing is on"
+    elif [ "$r" = N ] && [ "$OPTION" = 0 ]; then warn "peer_vidmem_dmabuf=N, as installed (--option-off)"
+    else fail "peer_vidmem_dmabuf=${r:-(no such parameter: the stock nvidia-drm)}"; fi
+  elif [ "$k" = "$(uname -r)" ] && [ -z "$ROOT" ]; then warn "nvidia-drm is not loaded now"
+  fi
+  if [ -z "$ROOT" ]; then
+    if ! command -v lsinitramfs >/dev/null; then warn "no lsinitramfs: the initramfs was not checked"
+    elif [ ! -r "/boot/initrd.img-$k" ]; then warn "the initramfs of $k is readable by root only: sudo drmshare-boot check also checks it"
+    elif initramfs_has_nvidia "$k"; then fail "the initramfs of $k carries the NVIDIA driver: the stock nvidia-drm loads from it, before the boot check. Leave it out:"; echo "$OMIT_HELP $k"
+    else pass "the initramfs of $k does not carry the NVIDIA driver"; fi
+  fi
+  owned_by_p2p "$ms" && warn "the P2P guide's boot install owns the driver for $k (DRMShare together with it was never tested)"
+  for k2 in $(kernels); do
+    [ "$k2" = "$k" ] && continue
+    stock_modeset "$k2" >/dev/null || { info "kernel $k2: no NVIDIA driver"; continue; }
+    f=$(resolved "$k2" nvidia-drm)
+    info "kernel $k2: nvidia-drm from ${f#"$MODDIR/$k2/"}$(has_line "$k2" && echo ' (DRMShare)')"
+  done
+  [ -s "$FALLBACKS" ] && { warn "fallbacks to the stock nvidia-drm so far (last 3, $FALLBACKS):"; tail -3 "$FALLBACKS" | sed 's/^/     /'; }
+  if [ $fails = 0 ]; then echo "BOOT INSTALL OK: kernel $k loads DRMShare's nvidia-drm at boot$([ -n "$loaded" ] && echo ', and it is loaded now')"
+  else echo "$fails FAIL"; fi
+  exit $fails
+}
+
+cmd_uninstall() {
+  local k bk f h src dst mode
+  [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root"
+  bk=$BACKUPS/$(date +%Y%m%d-%H%M%S)-uninstall
+  run mkdir -p "$bk"
+  for f in "$DEPMOD_CONF" "$OPT_CONF" "$ETC"; do [ -e "$f" ] && run mv "$f" "$bk/"; done
+  for k in $(ls "$MODDIR" 2>/dev/null); do
+    [ -d "$MODDIR/$k/$SUBDIR" ] || continue
+    run mv "$MODDIR/$k/$SUBDIR" "$bk/$k"
+  done
+  [ -z "$ROOT" ] && [ -e "/etc/systemd/system/$GUARD" ] && run systemctl disable "$GUARD"
+  for h in "${FILE_MAP[@]}"; do IFS=: read -r src dst mode <<<"$h"; [ -e "$ROOT$dst" ] && run rm -f "$ROOT$dst"; done
+  [ -z "$ROOT" ] && run systemctl daemon-reload
+  [ -e "$SBIN" ] && run rm -f "$SBIN"
+  for f in "$LIB" "$STATE"; do [ -e "$f" ] && run rm -rf "$f"; done
+  for k in $(kernels); do run dm -a "$k"; done
+  [ "$DRY" = 1 ] && { echo "(dry run: nothing changed)"; return 0; }
+  echo "UNINSTALLED (copies in $bk). The running nvidia-drm is unchanged; the next boot loads the stock one."
+}
+
+DRY=0 YES=0 KERNEL= ARGS=()
+cmd=${1:-}; shift || true
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) DRY=1 ;; --yes) YES=1 ;; --with-p2p) WITH_P2P=yes ;; --option-off) OPTION=0 ;;
+    --kernel) KERNEL=${2:?--kernel needs a kernel version}; shift ;; --quiet) exec >/dev/null ;;
+    -*) die "unknown option $1" ;; *) ARGS+=("$1") ;;
+  esac
+  shift
+done
+case $cmd in
+  install) [ "$DRY" = 1 ] || [ "$YES" = 1 ] || die "give --dry-run or --yes"; cmd_install ;;
+  check) cmd_check ;;
+  uninstall) [ "$DRY" = 1 ] || [ "$YES" = 1 ] || die "give --dry-run or --yes"; cmd_uninstall ;;
+  sync) cmd_sync ;;
+  guard) cmd_guard ;;
+  forget) cmd_forget ;;
+  build) build "${ARGS[0]:?kernel}" "${ARGS[1]:?directory}" ;;
+  check-module) check_module "${ARGS[0]:?kernel}" "${ARGS[1]:?module}" "${ARGS[2]:-}" ;;
+  *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -139,6 +139,7 @@ sudo geforce-bar1-resize driver-option --write
 
 The resize has to run before the NVIDIA driver loads. If the initramfs carries the driver (a fresh Ubuntu 26.04 install
 builds it with dracut, which adds it), the driver loads first and the resize logs `already bound to nvidia, skip`.
+DRMShare's boot install needs the same, for the same reason ([boot-install.md](boot-install.md)).
 Check:
 
 ```bash

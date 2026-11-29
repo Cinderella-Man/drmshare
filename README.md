@@ -46,7 +46,8 @@ Two known limits: a Tesla V100 in a chipset slot can freeze when another card re
 stops on it ([troubleshooting](docs/troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)),
 and two cards behind the same AMD chipset cannot share memory at all: nothing arrives and nothing says so
 ([troubleshooting](docs/troubleshooting.md#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
-The changed module is loaded by hand and gone after a reboot.
+The changed module is loaded by hand (gone after a reboot) or installed for every boot by `scripts/drmshare-boot`, which
+also rebuilds it after kernel and driver updates ([docs/boot-install.md](docs/boot-install.md)).
 
 **Problems and field reports** about DRMShare, the NCCL fork (its repository has no issue tracker) or llama.cpp-drmshare:
 [issues here](https://github.com/Cinderella-Man/drmshare/issues). About CUDA P2P (the patched driver, the patched copy
@@ -62,14 +63,14 @@ NCCL fork where it is not, plain NCCL through system RAM where neither works. So
 
 [![Running or training LLMs on two or more NVIDIA GPUs: which setup?](docs/assets/which-setup/which-setup.png)](docs/assets/which-setup/which-setup.png)
 
-**Or let your machine answer.** [tools/which-setup.py](tools/which-setup.py) asks the same questions of the machine
-it runs on: each card's generation, where it sits (CPU lanes, the chipset, a switch), BAR1, the IOMMU, whether CUDA
-offers P2P between each pair now, whether DRMShare's option is loaded. It names the setup for each pair and lists the
-steps, each marked done or to do. It also checks the software against your cards: cards the driver does not run (a
-Tesla V100 under the open modules), the driver branch (the closed 580 for Volta, Pascal and Maxwell), every CUDA toolkit
-installed (CUDA 13 cannot build for those cards) and PyTorch (`--python <venv>/bin/python`: does it have kernels for
-every card?). For what is left it prints Ubuntu's commands, to run yourself. It changes nothing; Python 3 is all it
-needs.
+**Or let your machine answer.** [tools/which-setup.py](tools/which-setup.py) asks the same questions of the machine it
+runs on: each card's generation, where it sits (CPU lanes, the chipset, a switch), BAR1, the IOMMU, whether CUDA offers
+P2P between each pair now, whether DRMShare's option is loaded (by hand or at every boot). It names the setup for each
+pair and lists the steps, each marked done or to do. It also checks the software against your cards: cards the driver
+does not run (a Tesla V100 under the open modules), the driver branch (the closed 580 for Volta, Pascal and Maxwell),
+every CUDA toolkit installed (CUDA 13 cannot build for those cards) and PyTorch (`--python <venv>/bin/python`: does it
+have kernels for every card?). For what is left it prints Ubuntu's commands, to run yourself. It changes nothing;
+Python 3 is all it needs.
 
 ```bash
 curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
@@ -129,8 +130,9 @@ where they differ.
 - **IOMMU / AMD-Vi (or VT-d): on or auto**, then passthrough mode in Linux (`iommu=pt`,
   [machine-setup.md step 2](docs/machine-setup.md#2-iommu-in-passthrough-mode)). Every DRMShare test ran that way; with the IOMMU
   translating, CUDA P2P lost data silently on the same machines, and DRMShare was not tested so.
-- **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
-  the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK).
+- **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod` (or at every boot);
+  with Secure Boot on the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK; the boot
+  install signs with Ubuntu's MOK when one is enrolled, untested).
 - **A bifurcation splitter** (several cards in one x16 slot, as in [three-generations.md](docs/three-generations.md)):
   set that slot's lane split first (MSI: *PCI_E1 Lanes Configuration*, for example x4x4x4x4) and its speed (MSI:
   *PCI_E1 Gen Switch*, Gen3 for a Gen 3 splitter); with the defaults the board finds no card behind it.
@@ -236,13 +238,14 @@ every pair from this repository and from the P2P guide, side by side. The `not t
 | [docs/volta-dmabuf.md](docs/volta-dmabuf.md) | Where it started: a Tesla V100 with an RTX 3090 (also an RTX 2060 and a GTX 1070 Ti) on NVIDIA's driver 580. Why nothing else works for a V100, the change, how to build and load it, tests, the llama.cpp all-reduce (V6), a board that does not carry peer traffic. |
 | [docs/dmabuf-615.md](docs/dmabuf-615.md) | The same on Ubuntu's driver 615 for Turing and newer, tested on an RTX 2060 + RTX 3060; llama.cpp on that pair (D4); three RTX 3090s at once (D5). |
 | [docs/dmabuf-drivers.md](docs/dmabuf-drivers.md) | Every NVIDIA branch from 580 to 620: which version of the change it takes, what was tested, all results in one table, llama.cpp on each driver, how to build for another version. |
+| [docs/boot-install.md](docs/boot-install.md) | DRMShare's `nvidia-drm` at every boot instead of loaded by hand: `scripts/drmshare-boot` builds it for the installed driver (closed 580, open 595 and 615) and every kernel, installs it next to the stock module, rebuilds it after kernel and driver updates, and goes back to the stock module by itself when it would not fit; check and uninstall. |
 | [docs/three-generations.md](docs/three-generations.md) | Mixed generations in one machine on a bifurcation splitter: three sets of three (Turing, Pascal or Maxwell + Ampere + Volta) and four at once (Turing + Maxwell + Ampere + Volta): memory sharing on every pair (about 200 GB checked per set, 0 wrong), the NCCL fork's ring over all of them, Qwen3.8-27B across them with answers identical to stock NCCL; `release` ordering needs a fast link. |
 | [docs/nccl.md](docs/nccl.md) | **Experimental**: an NCCL fork with a transport through the shared memory, for CUDA programs on pairs CUDA cannot connect: download (prebuilt for CUDA 12 and 13) or build, settings, checks, results on the V100 + RTX 3090 (llama.cpp +29 % on prompts, +5 % on top of llama.cpp's own speed-ups; the slots swapped), a GTX 750 Ti, three RTX 3090s on 615 (a four-hour stress) and three generations at once; when to use `readback`; one process per GPU (PyTorch DDP, vLLM) against real CUDA P2P and against host memory; read or write mode chosen per pair; GPT training. |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | A Tesla V100 in a chipset slot that freezes while another card reads its memory; two cards behind one chipset that cannot reach each other; the machine reset when two cards read each other's memory at once through the chipset; a card on an x1 riser that falls off the bus; the kernel log filling with `dmaAllocMapping_GM107` lines (static BAR1); driver 595's per-card option that misses one card, with a fix. |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | A Tesla V100 in a chipset slot that freezes while another card reads its memory; two cards behind one chipset that cannot reach each other; the machine reset when two cards read each other's memory at once through the chipset; a card on an x1 riser that falls off the bus; the kernel log filling with `dmaAllocMapping_GM107` lines (static BAR1); driver 595's per-card option that misses one card, with a fix; the boot install back on the stock `nvidia-drm` after a reboot. |
 | [docs/test-rig-log.md](docs/test-rig-log.md) | What was run on the test rig on 2026-11-25, in order: what worked, what did not, the dead ends and false alarms, and what the tests do not show. |
 | [benchmarks/llama](benchmarks/llama/README.md) | llama.cpp tensor parallel on the RTX 2060 + RTX 3060: scripts, results on three drivers, and a crash at exit on driver 615. |
 | [tools/](tools) | `which-setup.py` (which setup fits the cards in this machine: the pictures above as one command), `p2p_dmabuf.cpp` (the Vulkan test: share, copy both ways, check every word), `staged_baseline.cu` (CUDA through host RAM, the baseline), `keep_busy.cu` (keeps a receiving card out of its idle state), `bar1_probe.cpp` (how much host-visible video memory Vulkan can map), `p2p_iomem.cu` (the P2P guide's I/O-memory route, compared in volta-dmabuf.md), `stale_test.cu` (thousands of NCCL all-reduces back to back, every element checked: [nccl.md](docs/nccl.md)); the changed `nvidia-drm` for 580 and 615, the changed llama.cpp and the NCCL fork as pinned submodules. |
-| [scripts/](scripts) | `gpu-usbc-off` (Turing cards: removes the USB-C functions that block the BAR1 resize, [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)). The steps as scripts, for a test machine: `drv-test.sh` (build DRMShare's `nvidia-drm` for the running driver and run every test: D1-D3 in one go), `switch-driver.sh` (another Ubuntu driver branch), `run-driver.sh` (NVIDIA's `.run` installer for branches Ubuntu does not package), `reload-nvidia.sh` (reload with driver keys, without a reboot), `x1-riser-gen1.sh` with its service (keeps cards on x1 risers at a link speed the riser carries), `dflash_add_head.py` (gives a DFlash draft its own embeddings and head, for llama.cpp's tensor split). |
+| [scripts/](scripts) | `drmshare-boot` with `boot/` (DRMShare's `nvidia-drm` at every boot: [boot-install.md](docs/boot-install.md)). `gpu-usbc-off` (Turing cards: removes the USB-C functions that block the BAR1 resize, [machine-setup.md](docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)). The steps as scripts, for a test machine: `drv-test.sh` (build DRMShare's `nvidia-drm` for the running driver and run every test: D1-D3 in one go), `switch-driver.sh` (another Ubuntu driver branch), `run-driver.sh` (NVIDIA's `.run` installer for branches Ubuntu does not package), `reload-nvidia.sh` (reload with driver keys, without a reboot), `x1-riser-gen1.sh` with its service (keeps cards on x1 risers at a link speed the riser carries), `dflash_add_head.py` (gives a DFlash draft its own embeddings and head, for llama.cpp's tensor split). |
 | [patches/](patches) | `595-per-device-registry-keys.diff`: 615's per-card option lookup for driver 595 ([troubleshooting](docs/troubleshooting.md)). |
 | [tools/nccl-bench](tools/nccl-bench/README.md) | The tools behind the NCCL fork's numbers with one process per GPU: `ncclmp` (NCCL speed and correctness without MPI), PyTorch DDP and GPT training benchmarks, vLLM tensor parallelism with answer hashes, the wrappers that log each run, the suites, and the scripts that make the tables; with the command behind each published table. |
 | [tools/nccl-release](tools/nccl-release/build.sh) | How the NCCL fork's prebuilt libraries on its releases are made: `build.sh` builds both (CUDA 12.9 for Maxwell to Ada, CUDA 13.5 for Turing to Blackwell, every collective) in NVIDIA's CUDA images on Ubuntu 22.04 (pinned by digest) and packs each with its headers, licenses, a README, BUILDINFO and SHA256SUMS. |

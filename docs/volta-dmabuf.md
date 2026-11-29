@@ -22,7 +22,8 @@ change its tensor-parallel mode exchanges each layer's results straight between 
 ([V6](#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory)).
 
 **Experimental.** Verified on 2026-11-24 on two machines, one driver version (580.178.04). Run the checks on your own
-cards. The changed module is loaded by hand and gone after a reboot.
+cards. The changed module is loaded by hand and gone after a reboot, or installed for every boot with
+[`scripts/drmshare-boot`](boot-install.md) (tested with reboots on the V100 + RTX 3090).
 
 ## What this is, and what it is not
 
@@ -179,6 +180,10 @@ cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf
 ```
 
 Expected: `Y`. Undo: reboot (the stock module loads again).
+
+**Or at every boot**, with the display manager left running: [boot-install.md](boot-install.md) builds the same module
+for the installed driver and every kernel, installs it next to the stock one and rebuilds it after kernel and driver
+updates. Test it by hand first (V4).
 
 ## V4. Test: each card writes and reads the other's memory
 
@@ -510,9 +515,10 @@ card behind such a chipset; more cards need CPU lanes.
   B550 chipset neither ([troubleshooting](troubleshooting.md#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
 - **Vulkan only.** CUDA on the closed 580 driver cannot import a dma-buf, and memory Vulkan imported this way cannot
   be handed on to CUDA. NCCL, PyTorch and vLLM do not see this route.
-- **Loaded by hand.** `nvidia-drm` with the option is not installed; a reboot returns to the stock module. A boot install
-  was not tested.
-- **The display manager has to be stopped** to swap the module.
+- **Loaded by hand, or at every boot.** By hand (V3), a reboot returns to the stock module; the boot install
+  ([boot-install.md](boot-install.md)) loads it at every boot and was tested with reboots on this driver (the V100 +
+  RTX 3090).
+- **The display manager has to be stopped** to swap the module by hand (the boot install swaps nothing).
 - **Write across, do not read across** in bulk: reads of the other card's memory are slower and drop at large sizes,
   and heavy reads in both directions at once reset the B550 test rig
   ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). A V100 in a chipset slot can
@@ -522,7 +528,8 @@ card behind such a chipset; more cards need CPU lanes.
 
 ## Undo
 
-- Reboot: the stock `nvidia-drm` loads again, and the crash settings of V3 are gone.
+- Reboot: the stock `nvidia-drm` loads again, and the crash settings of V3 are gone. With the boot install:
+  `sudo drmshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
 - Back to the P2P guide's driver 615: remove the 580 packages (`apt-mark unhold`, `apt purge`) and install the 615
   packages again as in [dmabuf-615.md D0](dmabuf-615.md#d0-install-driver-6157109);
   `~/nvidia-packages-before-580.txt` lists what was there.
@@ -574,7 +581,6 @@ So there is no CUDA P2P between a Maxwell and an Ampere card on 580 either; the 
 
 ## Not tested yet
 
-- A boot install of the changed `nvidia-drm`.
 - Other GPU pairs on a board that carries peer traffic: any two NVIDIA GPUs with Vulkan on driver 580 should behave the
   same. Data crossed between two V100s, a V100 and an RTX 3090, a V100 and an RTX 2060, a V100 and a GTX 1070 Ti,
   a V100 and a GTX 1650 SUPER, and a GTX 750 Ti (Maxwell) and an RTX 3090 (and, on driver 615, an RTX 2060 and an RTX 3060:
