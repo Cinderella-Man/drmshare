@@ -295,22 +295,35 @@ NVIDIA's `libcuda` that adapts CUDA 13 programs' GPU code for Volta when they lo
 2026-11-29 on the V100 + RTX 3090 of the B550 above (both on CPU ports of the split slot), NVIDIA's closed 580.178.04,
 volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 PyTorch:
 
-- **One process per card, volta-forever only in the V100's.** Version 0.1.6 adapts the libraries of every process it
-  runs in for the V100, and in a process that runs on a newer card that breaks cuBLAS (`CUBLAS_STATUS_INTERNAL_ERROR`,
-  also with the RTX 3090 alone): vLLM's own start, one environment for all its workers, fails. vLLM's
-  `external_launcher` takes processes started by hand, each with its own environment:
+- **One process per card, volta-forever only in the V100's: [tools/vllm-volta](../tools/vllm-volta) starts them.**
+  Version 0.1.6 breaks cuBLAS in any process that runs on a newer card (`CUBLAS_STATUS_INTERNAL_ERROR`, also with the
+  RTX 3090 alone in the process: the machine code cuBLAS loads for the newer card is replaced by code for the V100), so
+  vLLM's own start, one environment for all its workers, fails. The launcher starts a process per card, each seeing
+  only its own card, the V100's through volta-forever, every one with the same NCCL:
 
   ```bash
-  # serve.py: LLM(..., tensor_parallel_size=2, distributed_executor_backend="external_launcher"), the same in both
-  export MASTER_ADDR=127.0.0.1 MASTER_PORT=29500 WORLD_SIZE=2 LOCAL_RANK=0 CUDA_DEVICE_ORDER=PCI_BUS_ID
-  export LD_PRELOAD=$FORK/libnccl.so.2 VLLM_NCCL_SO_PATH=$FORK/libnccl.so.2 VF_AUDIT_MAP=libnccl.so.2=$FORK/libnccl.so.2
-  export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304 CUDA_DEVICE_MAX_CONNECTIONS=1
-  RANK=1 CUDA_VISIBLE_DEVICES=<the V100> vf python serve.py &   # through volta-forever
-  RANK=0 CUDA_VISIBLE_DEVICES=<the RTX 3090> python serve.py    # natively
+  export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
+  # an OpenAI-compatible server on port 8000: rank 0 on the RTX 3090 (GPU 1), rank 1 on the V100 (GPU 2)
+  tools/vllm-volta --gpus 1,2 --nccl tools/nccl-drmshare/build serve Qwen/Qwen2.5-1.5B-Instruct \
+    --dtype float16 --attention-backend TRITON_ATTN
+  # or your own program, with LLM(..., tensor_parallel_size=2, distributed_executor_backend="external_launcher")
+  tools/vllm-volta --gpus 1,2 --nccl tools/nccl-drmshare/build run python offline.py
   ```
 
-  (`VF_AUDIT_MAP` makes volta-forever give PyTorch the fork in place of its own CUDA 13 NCCL.)
-  [tools/nccl-bench/vllm_ab.py](../tools/nccl-bench/vllm_ab.py) `--external-launcher` is the benchmark in this form.
+  - `--gpus`: the cards in rank order, by `nvidia-smi`'s numbers; rank 0 prints and serves. `--dry-run` prints each
+    process's environment and command, and starts nothing.
+  - `--nccl`: the NCCL of every process, built with CUDA 12 for both cards (step 1; stock NCCL built the same way for
+    the host-memory column). PyTorch and vLLM get it through `LD_PRELOAD` and `VLLM_NCCL_SO_PATH`, volta-forever through
+    `VF_AUDIT_MAP=libnccl.so.2=...`, in place of its own CUDA 12 NCCL.
+  - volta-forever's `vf` on the `PATH` (its `install.sh` puts it in `~/.local/bin`), or `--vf <path>`.
+  - `serve` runs `vllm serve` once per card in vLLM's multi-node mode, a "node" per card on this one machine
+    (`--nnodes 2 --node-rank 0` and `1`, `--headless` on the V100's); the other `vllm serve` arguments pass through.
+    `run` sets `RANK`, `WORLD_SIZE`, `LOCAL_RANK`, `MASTER_ADDR` and `MASTER_PORT` as `torchrun` does, for vLLM's
+    `external_launcher`; [tools/nccl-bench/vllm_ab.py](../tools/nccl-bench/vllm_ab.py) `--external-launcher` is the
+    benchmark in that form.
+  - With a V100 among the cards it sets `CUDA_DEVICE_MAX_CONNECTIONS=1` (below). The other ranks' output goes to
+    `vllm-volta-logs/`; when one process fails the others are stopped, and Ctrl-C stops all.
+
   Each process sees only its own card; the fork's pair check and read mode work across them as they do otherwise.
 - **Results** (Qwen2.5-1.5B-Instruct, float16, `--attention-backend TRITON_ATTN`, two runs each): the table above,
   stock NCCL through host memory against the fork in read mode: prefill +15.5 %, decode at batch 32 +7.4 %, one stream
@@ -349,8 +362,8 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
   stock NCCL costs 0-1 % with the setting.
 - **vLLM**: its custom all-reduce needs CUDA P2P and turns itself off without it (`--disable-custom-all-reduce` makes
   that explicit). vLLM's own builds have no code for a Tesla V100 (sm_70): 0.33 and newer come for CUDA 13 only, and
-  its CUDA 12.9 builds left Volta out too. On a V100 it runs through volta-forever, one process per card
-  ([vLLM on a V100](#vllm-on-a-tesla-v100-through-volta-forever)); Pascal and older cards run no vLLM. A Turing card beside an Ampere one (RTX 2060 + RTX 3090) needs `--dtype float16` (Turing has no bf16) and
+  its CUDA 12.9 builds left Volta out too. On a V100 it runs through volta-forever, one process per card, which
+  [tools/vllm-volta](../tools/vllm-volta) starts ([vLLM on a V100](#vllm-on-a-tesla-v100-through-volta-forever)); Pascal and older cards run no vLLM. A Turing card beside an Ampere one (RTX 2060 + RTX 3090) needs `--dtype float16` (Turing has no bf16) and
   `--attention-backend TRITON_ATTN`: vLLM picks FlashAttention from the first card, the Turing card's worker fails
   ("FlashAttention only supports Ampere GPUs"), and the engine waits forever. A small card may need a higher
   `--gpu-memory-utilization` (0.9 on the 6 GB RTX 2060) to keep room for its KV cache.

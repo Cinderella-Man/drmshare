@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# vllm-volta: vLLM tensor parallelism with one process per GPU, a Tesla V100 among them through volta-forever.
+#
+#   vllm-volta [options] serve <model> [vllm serve arguments...]   an OpenAI-compatible server
+#   vllm-volta [options] run <command> [arguments...]              your own program (offline vllm.LLM)
+#
+# vLLM's own builds have no code for a Tesla V100; volta-forever (https://github.com/nbald/volta-forever) runs them
+# on one. Its release v0.1.6 breaks cuBLAS in any process that runs on a newer card (also when that card is alone in
+# the process), so a machine with a V100 and a newer card needs a process per card, each with its own environment:
+# the V100's through volta-forever, the others natively. This script starts them:
+#
+#   - each process sees only its own GPU (CUDA_VISIBLE_DEVICES, numbers as nvidia-smi counts them);
+#   - the Volta cards' processes run through volta-forever's `vf`, the others natively;
+#   - every process loads the same NCCL (--nccl): LD_PRELOAD and VLLM_NCCL_SO_PATH, and in the volta-forever
+#     processes VF_AUDIT_MAP=libnccl.so.2=<it> (without it, volta-forever gives them its own CUDA 12 NCCL, and the
+#     ranks would run different NCCLs);
+#   - CUDA_DEVICE_MAX_CONNECTIONS=1 when a Volta card is among them and it is not set (a V100 needs it with DRMShare's
+#     NCCL fork, and stock NCCL loses nothing with it);
+#   - serve: `vllm serve` once per GPU in vLLM's multi-node mode, a "node" per GPU (--nnodes N --node-rank i, the
+#     ranks after the first --headless); rank 0 runs the API server;
+#   - run: RANK, WORLD_SIZE, LOCAL_RANK=0, LOCAL_WORLD_SIZE, MASTER_ADDR, MASTER_PORT, as torchrun sets them; the
+#     program builds its engine with distributed_executor_backend="external_launcher" (vLLM's mode for processes
+#     started by someone else), the same in every process, and rank 0's results are the ones to keep.
+#
+# Rank 0's output comes here (and to its log); the others' go to <logs>/rank<i>-gpu<n>.log. When one process fails,
+# the others are stopped; Ctrl-C stops all.
+#
+# Options:
+#   --gpus LIST   the GPUs, in rank order (nvidia-smi's numbers: PCI bus order), e.g. 1,2. Default: every GPU of
+#                 compute capability 7.0 or later, the newer cards first (rank 0 then runs natively)
+#   --nccl PATH   the libnccl.so.2 every process loads, or a directory with it (itself or its lib/): stock NCCL or
+#                 DRMShare's fork, built with CUDA 12 for every card (sm_70 for a V100: CUDA 13 compiles none).
+#                 Default: $VLLM_VOLTA_NCCL. Needed with a Volta card: the CUDA 13 NCCL that PyTorch brings has no
+#                 V100 code
+#   --vf PATH     volta-forever's launcher. Default: $VF, else `vf` on the PATH
+#   --vllm CMD    the vllm command for serve. Default: `vllm` on the PATH (the virtual environment's)
+#   --port N      the port of the ranks' rendezvous (MASTER_PORT). Default: a free one
+#   --logs DIR    where the other ranks' output goes. Default: ./vllm-volta-logs
+#   --dry-run     print each process's environment and command, start nothing
+#   -h, --help    this text
+#
+# The rest of the environment goes to every process as it is: NCCL_* and NCCL_DRMSHARE_* settings, HF_HOME, VLLM_*.
+#
+# Examples (an RTX 3090 as GPU 1, a Tesla V100 as GPU 2, NCCL built in ~/nccl/build, volta-forever's vf on the PATH):
+#   vllm-volta --gpus 1,2 --nccl ~/nccl/build serve Qwen/Qwen2.5-1.5B-Instruct --dtype float16 \
+#     --attention-backend TRITON_ATTN
+#   vllm-volta --gpus 1,2 --nccl ~/nccl/build run python offline.py
+# With DRMShare's NCCL fork, its settings first: export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
+#
+# Needs bash 5.1 or later, nvidia-smi, python3 (for a free port).
+set -euo pipefail
+
+me=vllm-volta
+say() { printf '%s: %s\n' "$me" "$*" >&2; }
+die() { say "$*"; exit 2; }
+usage() { sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; }
+
+gpus=${VLLM_VOLTA_GPUS:-} nccl=${VLLM_VOLTA_NCCL:-} vf=${VF:-} vllm=vllm port= logs=./vllm-volta-logs dry=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --gpus) gpus=${2:?--gpus needs a list}; shift 2 ;;
+        --gpus=*) gpus=${1#*=}; shift ;;
+        --nccl) nccl=${2:?--nccl needs a path}; shift 2 ;;
+        --nccl=*) nccl=${1#*=}; shift ;;
+        --vf) vf=${2:?--vf needs a path}; shift 2 ;;
+        --vf=*) vf=${1#*=}; shift ;;
+        --vllm) vllm=${2:?--vllm needs a command}; shift 2 ;;
+        --vllm=*) vllm=${1#*=}; shift ;;
+        --port) port=${2:?--port needs a number}; shift 2 ;;
+        --port=*) port=${1#*=}; shift ;;
+        --logs) logs=${2:?--logs needs a directory}; shift 2 ;;
+        --logs=*) logs=${1#*=}; shift ;;
+        --dry-run) dry=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        serve|run) break ;;
+        *) die "unknown option $1 (serve or run comes after the options; --help)" ;;
+    esac
+done
+[ $# -ge 2 ] || { usage >&2; exit 2; }
+mode=$1; shift
+[ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; } ||
+    die "needs bash 5.1 or later (this is $BASH_VERSION)"
+command -v nvidia-smi > /dev/null || die "nvidia-smi not found"
+
+# --- the GPUs ---------------------------------------------------------------------------------------------------
+declare -A cap name
+while IFS=, read -r i c n; do
+    i=${i// /} c=${c// /} n=${n# }
+    cap[$i]=$c name[$i]=$n
+done < <(nvidia-smi --query-gpu=index,compute_cap,name --format=csv,noheader)
+[ ${#cap[@]} -gt 0 ] || die "nvidia-smi lists no GPU"
+is_volta() { case ${cap[$1]} in 7.0|7.2) return 0 ;; *) return 1 ;; esac; }
+older() { local c=${cap[$1]}; [ "${c%%.*}" -lt 7 ]; }
+
+if [ -z "$gpus" ]; then
+    newer= volta=
+    for i in $(printf '%s\n' "${!cap[@]}" | sort -n); do
+        older "$i" && continue
+        if is_volta "$i"; then volta+="$i,"; else newer+="$i,"; fi
+    done
+    gpus=${newer}${volta}; gpus=${gpus%,}
+    [ -n "$gpus" ] || die "no GPU of compute capability 7.0 or later (vLLM and volta-forever run on none older)"
+fi
+IFS=, read -r -a ranks <<< "$gpus"
+n=${#ranks[@]}
+[ "$n" -ge 1 ] || die "--gpus: no GPU given"
+any_volta=0
+declare -A seen
+for i in "${ranks[@]}"; do
+    [ -n "${cap[$i]:-}" ] || die "--gpus: no GPU $i (nvidia-smi has $(printf '%s\n' "${!cap[@]}" | sort -n | paste -sd, -))"
+    [ -z "${seen[$i]:-}" ] || die "--gpus: GPU $i twice"
+    seen[$i]=1
+    older "$i" && die "GPU $i (${name[$i]}, compute capability ${cap[$i]}): vLLM and volta-forever run on none older than Volta (7.0)"
+    is_volta "$i" && any_volta=1
+done
+
+# --- volta-forever and NCCL -------------------------------------------------------------------------------------
+if [ $any_volta = 1 ]; then
+    if [ -z "$vf" ]; then vf=$(command -v vf || true); fi
+    [ -n "$vf" ] && [ -x "$vf" ] ||
+        die "a Volta card is among the GPUs: give volta-forever's launcher (--vf <path to vf>, or VF=...; https://github.com/nbald/volta-forever)"
+fi
+if [ -n "$nccl" ]; then
+    if [ -d "$nccl" ]; then
+        for f in "$nccl/libnccl.so.2" "$nccl/lib/libnccl.so.2"; do [ -e "$f" ] && { nccl=$f; break; }; done
+    fi
+    [ -f "$nccl" ] || die "--nccl: no libnccl.so.2 at $nccl"
+    nccl=$(cd "$(dirname "$nccl")" && pwd)/$(basename "$nccl")
+    case $nccl in *:*|*' '*) die "--nccl: the path $nccl has a ':' or a space, which LD_PRELOAD and VF_AUDIT_MAP cannot carry" ;; esac
+elif [ $any_volta = 1 ]; then
+    die "a Volta card is among the GPUs: give the NCCL for every process (--nccl <libnccl.so.2 or its build directory>, or VLLM_VOLTA_NCCL), built with code for every card (sm_70 for the V100): stock NCCL or DRMShare's fork. PyTorch's own CUDA 13 NCCL has no V100 code, and volta-forever would give the V100's process its CUDA 12 NCCL instead, another version than the other ranks'"
+fi
+
+if [ -z "$port" ]; then
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') ||
+        die "python3 could not find a free port (give --port)"
+fi
+addr=${MASTER_ADDR:-127.0.0.1}
+
+# --- what each process gets -------------------------------------------------------------------------------------
+case $mode in
+    serve)
+        command -v "$vllm" > /dev/null ||
+            die "serve: no command $vllm (activate vLLM's virtual environment, or give --vllm <path to its vllm>)"
+        model=$1; shift
+        for a in "$@"; do
+            case $a in
+                --tensor-parallel-size|--tensor-parallel-size=*|-tp|-tp=*|--nnodes|--nnodes=*|--node-rank|--node-rank=*|--headless|--distributed-executor-backend|--distributed-executor-backend=*|--master-port|--master-port=*|--master-addr|--master-addr=*)
+                    die "serve: $a is the launcher's to set (one rank per --gpus entry)" ;;
+            esac
+        done
+        ;;
+esac
+
+env_of() {  # <rank> -> the lines VAR=value of its environment
+    local r=$1 g=${ranks[$1]}
+    echo "CUDA_DEVICE_ORDER=PCI_BUS_ID"
+    echo "CUDA_VISIBLE_DEVICES=$g"
+    if [ $any_volta = 1 ] && [ -z "${CUDA_DEVICE_MAX_CONNECTIONS:-}" ]; then echo "CUDA_DEVICE_MAX_CONNECTIONS=1"; fi
+    if [ -n "$nccl" ]; then
+        echo "LD_PRELOAD=$nccl${LD_PRELOAD:+:$LD_PRELOAD}"
+        echo "VLLM_NCCL_SO_PATH=$nccl"
+        is_volta "$g" && echo "VF_AUDIT_MAP=libnccl.so.2=$nccl${VF_AUDIT_MAP:+:$VF_AUDIT_MAP}"
+    fi
+    if [ "$mode" = run ]; then
+        echo "MASTER_ADDR=$addr"
+        echo "MASTER_PORT=$port"
+        echo "RANK=$r"
+        echo "WORLD_SIZE=$n"
+        echo "LOCAL_RANK=0"
+        echo "LOCAL_WORLD_SIZE=$n"
+    fi
+}
+
+cmd_of() {  # <rank> <the program's arguments...> -> fills the array cmd
+    local r=$1 g=${ranks[$1]}
+    shift
+    cmd=()
+    is_volta "$g" && cmd+=("$vf")
+    if [ "$mode" = serve ]; then
+        cmd+=("$vllm" serve "$model" --tensor-parallel-size "$n" --distributed-executor-backend mp)
+        if [ "$n" -gt 1 ]; then
+            cmd+=(--nnodes "$n" --node-rank "$r" --master-addr "$addr" --master-port "$port")
+            [ "$r" -gt 0 ] && cmd+=(--headless)
+        fi
+        cmd+=("$@")
+    else
+        cmd+=("$@")
+    fi
+}
+
+log_of() { echo "$logs/rank$1-gpu${ranks[$1]}.log"; }
+
+for r in "${!ranks[@]}"; do
+    g=${ranks[$r]}
+    how=natively; is_volta "$g" && how="through volta-forever"
+    say "rank $r: GPU $g (${name[$g]}, ${cap[$g]}) $how$([ "$r" -gt 0 ] && echo ", output in $(log_of "$r")")"
+done
+say "NCCL: ${nccl:-each process its own}; rendezvous $addr:$port"
+
+if [ $dry = 1 ]; then
+    for r in "${!ranks[@]}"; do
+        cmd_of "$r" "$@"
+        mapfile -t e < <(env_of "$r")
+        printf '%q ' "${e[@]}" "${cmd[@]}"; echo
+    done
+    exit 0
+fi
+
+# --- start, watch, stop -----------------------------------------------------------------------------------------
+mkdir -p "$logs"
+pids=() ; declare -A rank_of
+stop_all() {
+    local p
+    for p in "${pids[@]}"; do kill -TERM -- "-$p" 2> /dev/null || true; done
+    for _ in $(seq 1 20); do
+        local alive=0
+        for p in "${pids[@]}"; do kill -0 -- "-$p" 2> /dev/null && alive=1; done
+        [ $alive = 0 ] && return
+        sleep 0.5
+    done
+    for p in "${pids[@]}"; do kill -KILL -- "-$p" 2> /dev/null || true; done
+}
+trap 'say "stopping every rank"; stop_all; exit 130' INT TERM
+
+for r in $(seq $((n - 1)) -1 0); do
+    cmd_of "$r" "$@"
+    mapfile -t e < <(env_of "$r")
+    if [ "$r" -gt 0 ]; then
+        setsid env "${e[@]}" "${cmd[@]}" > "$(log_of "$r")" 2>&1 < /dev/null &
+    else
+        setsid env "${e[@]}" "${cmd[@]}" > >(tee "$(log_of 0)") 2>&1 < /dev/null &
+    fi
+    pids+=($!) ; rank_of[$!]=$r
+done
+
+rc=0 running=("${pids[@]}")
+while [ ${#running[@]} -gt 0 ]; do
+    done_pid=
+    set +e
+    wait -n -p done_pid "${running[@]}"
+    status=$?
+    set -e
+    [ -n "$done_pid" ] || break
+    r=${rank_of[$done_pid]}
+    rest=(); for p in "${running[@]}"; do [ "$p" = "$done_pid" ] || rest+=("$p"); done
+    running=("${rest[@]}"); left=${#running[@]}
+    if [ $status -ne 0 ]; then
+        say "rank $r (GPU ${ranks[$r]}) ended with exit status $status$([ "$r" -gt 0 ] && echo "; the end of $(log_of "$r"):")"
+        [ "$r" -gt 0 ] && tail -n 15 "$(log_of "$r")" | sed "s/^/  rank $r: /" >&2
+        [ $left -gt 0 ] && { say "stopping the other ranks"; stop_all; }
+        rc=$status
+        break
+    fi
+    if [ "$mode" = serve ] && [ "$r" = 0 ] && [ $left -gt 0 ]; then
+        say "rank 0 (the API server) ended; stopping the other ranks"; stop_all; break
+    fi
+done
+wait 2> /dev/null || true
+exit $rc
