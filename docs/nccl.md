@@ -327,7 +327,10 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
   Each process sees only its own card; the fork's pair check and read mode work across them as they do otherwise.
 - **Results** (Qwen2.5-1.5B-Instruct, float16, `--attention-backend TRITON_ATTN`, two runs each): the table above,
   stock NCCL through host memory against the fork in read mode: prefill +15.5 %, decode at batch 32 +7.4 %, one stream
-  level; the answers of all four workloads identical.
+  level; the answers of all four workloads identical. Started by `tools/vllm-volta run`, the same answers and speed as
+  the processes started by hand (prefill 7,039-7,052 against 8,157-8,159 tokens/s, decode at batch 32 2,208 against
+  2,366-2,371). `tools/vllm-volta serve`: ready in under a minute and a half, the same answers with both NCCLs, 32
+  requests at once generated 2,179 tokens/s with stock NCCL and 2,347 with the fork (+7.7 %).
 - **The layer costs nothing in training**: GPT 350M ([below](#training-a-gpt-model-pytorch-ddp)) with the V100's rank
   through volta-forever (PyTorch 2.14.0+cu130) ran within 0.2 % of both ranks native (PyTorch 2.14.1+cu126), with stock
   NCCL (10,541-10,567 against 10,550 tokens/s) and with the fork (12,837-12,839 against 12,833-12,846); a deterministic
