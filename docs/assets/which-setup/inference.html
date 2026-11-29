@@ -58,7 +58,7 @@
   .res.final { margin-top: 2px; }
 </style></head><body><div id="card">
   <h1>Running one LLM on two or more NVIDIA GPUs: which setup?</h1>
-  <div class="sub">For llama.cpp, vLLM and other engines that split one model across cards (tensor parallelism) and pass data between them with NCCL. Answer the questions from the top: your first YES points to the fastest setup for your cards; three NOs lead to the box at the bottom. Start every path by unlocking BAR1 (the cards' memory window) where the card allows it.</div>
+  <div class="sub">For llama.cpp, vLLM and other engines that split one model across cards (tensor parallelism) and pass data between them with NCCL. Answer the questions from the top: your first YES points to the fastest setup for your cards. Start every path by unlocking BAR1 (the cards' memory window) where the card allows it.</div>
   <div class="legend">
     <span><span class="sw p2p"></span>full CUDA P2P: NCCL goes straight through VRAM (fastest)</span>
     <span><span class="sw drm"></span>DRMShare: card to card where P2P is impossible</span>

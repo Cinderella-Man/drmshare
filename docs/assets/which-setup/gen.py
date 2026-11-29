@@ -55,7 +55,7 @@ PAGES = {
         title='Running one LLM on two or more NVIDIA GPUs: which setup?',
         sub='For llama.cpp, vLLM and other engines that split one model across cards (tensor parallelism) and pass data '
             'between them with NCCL. Answer the questions from the top: your first YES points to the fastest setup for '
-            'your cards; three NOs lead to the box at the bottom. Start every path by unlocking BAR1 (the cards\' memory window) where the card allows it.',
+            'your cards. Start every path by unlocking BAR1 (the cards\' memory window) where the card allows it.',
         main_nums=(num('+17 to +29 %', 'reading the prompt<br>(vLLM: RTX 2060 + 3090; llama.cpp: V100 + 3090)') +
                    num('same speed', 'writing the answer<br>(its small messages still go through RAM)', same=True) +
                    num('identical', 'answers, token for token<br>(same as plain NCCL)')),
@@ -73,8 +73,8 @@ PAGES = {
     'training': dict(
         title='Training on two or more NVIDIA GPUs: which setup?',
         sub='For PyTorch (DDP, torchrun) and anything else that sums gradients across cards with NCCL. Answer the '
-            'questions from the top: your first YES points to the fastest setup for your cards; three NOs lead to the box '
-            'at the bottom. Start every path by unlocking BAR1 (the cards\' memory window) where the card allows it.',
+            'questions from the top: your first YES points to the fastest setup for your cards. '
+            'Start every path by unlocking BAR1 (the cards\' memory window) where the card allows it.',
         main_nums=(num('+20 to +26 %', 'training tokens per second<br>(GPT models 125M-760M; RTX 2060 + V100, V100 + RTX 3090)') +
                    num('+30 to +57 %', 'gradient sums, GB/s<br>(e.g. 2.69 against 1.86 through RAM)') +
                    num('bit-identical', 'final weights<br>(same as plain NCCL)')),
