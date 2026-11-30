@@ -97,27 +97,29 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
 ## 1. Get the NCCL fork: download it, or build it
 
 The fork is pinned here as `tools/nccl-drmshare` ([Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
-branch `2.32.7-drmshare`: fifteen commits on NVIDIA's `v2.32.7-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode, one for all the cards of a job on a machine; where real CUDA P2P works too, P2P for the small lane and read mode for the large one).
+branch `2.32.7-drmshare`: sixteen commits on NVIDIA's `v2.32.7-1` tag: the transport, its pair check and `readback` default, the channel mix, and since 2026-11-29 one process per GPU, 16 MiB buffers for the large lane, every collective's small calls on the small lane and the choice of read or write mode, one for all the cards of a job on a machine; where real CUDA P2P works too, P2P for the small lane and read mode for the large one; since 2026-11-30 the first pair without DRMShare also said on standard error when `NCCL_DEBUG` is off).
 
 **Download it** (since 2026-11-29): the fork's [releases](https://github.com/Cinderella-Man/nccl-drmshare/releases) carry
 the library built from that commit with every collective, in two builds:
 
 | Archive | GPU code for | Driver |
 |---|---|---|
-| `nccl-drmshare-2.32.7-d7ad28e-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
-| `nccl-drmshare-2.32.7-d7ad28e-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+| `nccl-drmshare-2.32.7-44bb010-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-drmshare-2.32.7-44bb010-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
 
 With a Maxwell, Pascal or Volta card in the set, take the CUDA 12 build (CUDA 13 dropped them); with Turing or newer
 cards only, either, and only the CUDA 13 one has Blackwell's code. Both run on x86_64 Linux with glibc 2.35 or newer
 (Ubuntu 22.04 and newer, Debian 12 and newer); DRMShare's `nvidia-drm` needs driver 580, 595 or 615 anyway.
-`v2.32.7-drmshare.1` was tested before release on the three RTX 3090s of the tables below, both builds (615, also with
-the P2P guide's patched driver: real CUDA P2P beside DRMShare): every result right, the same speed as
-`v2.32.6-drmshare.3` (69 runs). The test rig with the Tesla V100 was not available that night; `.3`, with the same
-fifteen commits on NCCL 2.32.6, passed there too, the CUDA 12 build on the Tesla V100 + RTX 3090 + RTX 2060 (71 runs).
+`v2.32.7-drmshare.2` (one commit more than `.1`: the line on standard error, [Check that it is used](#4-check-that-it-is-used))
+was tested before release on both test machines: the Tesla V100 + RTX 3090 + RTX 2060 (closed 580, DRMShare's
+`nvidia-drm`, both builds, the CUDA 12 one on the V100: 54 runs) and the three RTX 3090s of the tables below (the P2P
+guide's patched 615 with DRMShare's option, DRMShare alone and beside real CUDA P2P: 43 runs): every result right, the
+deterministic training weights and vLLM's batch-invariant answers the same as `.1`'s, the same speed. `.1` itself had
+passed 69 runs on the three RTX 3090s.
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.7-drmshare.1
-A=nccl-drmshare-2.32.7-d7ad28e-cuda12.9-x86_64       # or nccl-drmshare-2.32.7-d7ad28e-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.7-drmshare.2
+A=nccl-drmshare-2.32.7-44bb010-cuda12.9-x86_64       # or nccl-drmshare-2.32.7-44bb010-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
