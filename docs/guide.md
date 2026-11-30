@@ -24,7 +24,9 @@ It looks at each card and slot and names the setup for each pair of cards. It ch
 
 - **It names CUDA P2P for every pair** (two RTX 3090s, say): follow
   [the P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus) instead. CUDA P2P works for every
-  CUDA program, with no fork.
+  CUDA program, with no fork. Once P2P works, and every card sits on CPU lanes, set `NCCL_P2P_READ_ENABLE=1` for your
+  programs: each card then reads from the other instead of writing, about 6 % faster on two RTX 3090s. Leave it off
+  when a card sits behind the chipset: there it was 43 % slower.
 - **It names DRMShare** (a Tesla V100 with an RTX 3090, say): go on here. It marks each step below as done or to
   do; run it again after each one.
 
