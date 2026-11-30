@@ -1,6 +1,13 @@
 # How DRMShare works
 
-What the `nvidia-drm` change does, why it is needed, and what it is not. Background: none of this is needed to set it up.
+What the `nvidia-drm` change does, why it is needed, and what it is not. This is background: none of it is needed to
+set DRMShare up.
+
+## The name
+
+The sharing comes from `nvidia-drm`, NVIDIA's part of Linux's **DRM**, and the buffers it shares are DRM's
+GEM objects; the ability was already there, hidden in NVIDIA's own open-source code (hence the old name). The change
+adds 110 lines (580) or 144 lines (615) to three `nvidia-drm` files, and the option is off by default.
 
 ## What this is, and what it is not
 
@@ -8,11 +15,11 @@ What the `nvidia-drm` change does, why it is needed, and what it is not. Backgro
 to hand a buffer from one device to another. Vulkan on the other GPU imports it, and that GPU's copy engine then
 writes into (or reads from) the first card's memory over PCIe, without a stop in system RAM.
 
-**It is not CUDA P2P**, and nothing on this page turns CUDA P2P on:
+**It is not CUDA P2P**, and nothing in DRMShare turns CUDA P2P on:
 
 - `nvidia-smi topo -p2p r` still says `NS` for the pair, and `cudaDeviceCanAccessPeer` still says 0.
 - CUDA, NCCL, PyTorch and vLLM do not see the shared memory and keep going through system RAM. Only Vulkan programs
-  written for it use it: this page's test program and the changed llama.cpp in [V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory),
+  written for it use it: DRMShare's test program and the changed llama.cpp in [V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory),
   and CUDA programs that talk through an NCCL fork whose transport moves data with Vulkan's copy
   engines ([nccl.md](nccl.md)).
 - It is not the GeForce P2P patch of the P2P guide either: different driver (NVIDIA's closed 580), different
@@ -87,7 +94,8 @@ for importers that can handle
 memory without pages. This change applies it to `nvidia-drm`. A cleaner version should honour that flag, and hand the
 address list only to importers that set it.
 
-## What changed from the 580 version
+<a id="what-changed-from-the-580-version"></a>
+## The 615 version: what changed from the 580 version
 
 The same three `nvidia-drm` files as the 580 version, ported to NVIDIA's 615.71.09:
 [`9616483`](https://github.com/Cinderella-Man/open-gpu-kernel-modules/commit/9616483fb515ed5ec93c7499fdda9d5e882c747f)
@@ -104,6 +112,8 @@ on branch `615-peer-vidmem-dmabuf` of a fork of NVIDIA's open kernel modules, pi
   it out of it while the CPU maps its memory. The port does the same for a buffer another GPU uses.
 
 ## Which version of the change each driver takes
+
+The [branch table](dmabuf-drivers.md#the-branches) says which driver takes which version. Why:
 
 The code the change touches barely moves from 580 to 620: the three `nvidia-drm` files and the path by which
 `nvidia.ko` imports a dma-buf change little between branches, and not in the parts the change uses. Two differences
@@ -161,6 +171,16 @@ the same patched `libcuda` copy:
 
 So there is no CUDA P2P between a Maxwell and an Ampere card on 580 either; the memory sharing works for that pair
 ([above](results/copies.md#gtx-750-ti--rtx-3090-maxwell--ampere-no-v100)).
+
+## Where the code lives
+
+The code lives in three forks, pinned here as submodules:
+[Cinderella-Man/open-gpu-kernel-modules](https://github.com/Cinderella-Man/open-gpu-kernel-modules), branches
+`580-peer-vidmem-dmabuf` and `615-peer-vidmem-dmabuf` (the `nvidia-drm` option `peer_vidmem_dmabuf`), and
+[Cinderella-Man/llama.cpp-drmshare](https://github.com/Cinderella-Man/llama.cpp-drmshare), branch `vk-allreduce-shared-vram` (llama.cpp
+with `GGML_VK_ALLREDUCE_P2P=1`), and [Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
+branch `2.32.7-drmshare` (NCCL 2.32.7 with the transport of [nccl.md](nccl.md)). Code, option and log names still say P2P
+after the hardware path; the text says memory sharing.
 
 ## Credits
 

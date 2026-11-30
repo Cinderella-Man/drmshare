@@ -25,7 +25,7 @@ Every measurement behind [nccl.md](../nccl.md), with its machine, driver and dat
 > ran 20-26 % faster than stock NCCL through host RAM on pairs CUDA cannot connect
 > ([training](#training-a-gpt-model-pytorch-ddp)).
 
-## Results
+## Tesla V100 + RTX 3090: all-reduce and llama.cpp
 
 Tesla V100 (PCIe 3.0 x4, a slot wired through the board's chipset) + RTX 3090 (PCIe 4.0 x16), NVIDIA's closed driver
 580.178.04 with DRMShare's `nvidia-drm`, NCCL 2.32.6, 2026-11-26. Every NCCL result checked; every llama.cpp
@@ -59,6 +59,10 @@ directions) `readback` cost more there than it saved; `release` (every card writ
 out ahead. Both links in this machine are fast, where `release` is safe. `readback` without `NOREAD`, the default now,
 was not measured in this layout; on the same two cards with CPU lanes it was 0.5 % behind `release`
 ([safe by default](../nccl-reference.md#safe-by-default-every-pair-checked-readback-everywhere)).
+
+## The back-to-back test
+
+Why [step 5](../nccl.md#5-check-that-the-results-are-right) runs it: nccl-tests' check starts each checked all-reduce from idle and did not catch the first version's bug (0 wrong in 7000 checks). Thousands of all-reduces back to back did: the first version gave 79 424 wrong elements at 64-512 KiB, the `readback` and `release` orderings 0 in 42 000 all-reduces each (two runs, 64 KiB-4 MiB, 3000 per size).
 
 ## Release tests
 
@@ -115,6 +119,8 @@ writes from one port to the other ran at host memory's speed there. Reading acro
 the fork chooses it by itself it gains there too ([read or write mode](../nccl.md#read-or-write-mode-chosen-by-the-fork)).
 
 ### vLLM on a Tesla V100, through volta-forever
+
+Tested 2026-11-29 on the V100 + RTX 3090 of the B550 above (both on CPU ports of the split slot), NVIDIA's closed 580.178.04, volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 PyTorch:
 
 - **Results** (Qwen2.5-1.5B-Instruct, float16, `--attention-backend TRITON_ATTN`, two runs each): the table above,
   stock NCCL through host memory against the fork in read mode: prefill +15.5 %, decode at batch 32 +7.4 %, one stream
@@ -437,3 +443,34 @@ Tested on four cards in one machine, NVIDIA's closed 580.178.04: a GTX 1070 Ti (
 - **Links between bursts**: a GeForce card runs its link at 2.5 GT/s when idle. With a program running, the links in use
   stayed at 8 GT/s through 3-second pauses (sampled four times a second), and `release` held across them (0 wrong): an
   idle card's slow link only matters once it carries traffic.
+
+## Both routes at once on CPU lanes
+
+The same four cards as above (GTX 1070 Ti, RTX 2060, RTX 3090, V100, PCIe 3.0 x4 each), every result checked:
+
+- **The card-to-card route is bandwidth-bound here, not latency-bound**: NCCL's buffer size (4-16 MiB, so fewer copies
+  and fewer start costs) and channel count (1-4) changed nothing (four cards 1.42-1.45 GB/s, two 2.06-2.11).
+- `all_reduce_perf` at 128 MiB, GB/s (busbw):
+
+  | | four cards | RTX 3090 + V100 |
+  |---|---|---|
+  | stock NCCL | 2.10 | 2.07-2.14 |
+  | stock NCCL, `NCCL_MIN_NCHANNELS=4 NCCL_MAX_NCHANNELS=4` | 2.14 | 2.21 |
+  | the fork, card to card only | 1.43 | 2.08 |
+  | the fork, mix `1:1` (two channels) | 1.92 | 2.17 |
+  | **the fork, mix `1:3` with four channels** | **2.15** | **2.24** |
+  | the fork, mix `3:1` with four channels | 1.64 | 2.06 |
+
+- llama.cpp-drmshare, Qwen3.8-27B Q8_0, `-sm tensor -ub 2048`, prompt 2048 tokens/s (2 rounds); generation was the same
+  on every route (20.1-20.6 on four power-capped cards, 32.1-32.3 on the pair):
+
+  | | four cards (`-ts 4/3/16/23`, power-capped) | RTX 3090 + V100 (`-ts 12/15`) |
+  |---|---|---|
+  | stock NCCL | 621-624 | 821-831 |
+  | stock NCCL, four channels | 644 | 824 |
+  | the fork, card to card only | 544-545 | 856-861 |
+  | **the fork, mix `1:3`, four channels** | **657-658 (+6 % over stock)** | **869-872 (+5 %)** |
+
+- **Correct**: the back-to-back test through the mix on four cards, 4-32 MiB x 300, f32 and bf16, 0 wrong; perplexity
+  identical chunk for chunk to stock NCCL **with four channels** (6.0012; with two channels both give 5.9937: four
+  channels sum in another order, in stock NCCL too).

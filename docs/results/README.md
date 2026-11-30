@@ -7,9 +7,18 @@ Every number behind the guides, with the machine, the driver and the date it was
 - [nccl.md](nccl.md): the NCCL fork (llama.cpp's CUDA backend, PyTorch, vLLM, training)
 - [three-generations.md](three-generations.md): three, four and five GPU generations in one machine
 - [test-rig-log.md](test-rig-log.md): what was run on the test rig on 2026-11-25, in order
-- [benchmarks/llama](../../benchmarks/llama/README.md) and [tools/nccl-bench](../../tools/nccl-bench/README.md): the scripts behind the numbers
+- [benchmarks/llama](../../benchmarks/llama/README.md) and [tools/nccl-bench](../../tools/nccl-bench/README.md): the
+  scripts behind the numbers
 
-## Results
+## Test coverage
+
+Tested on three machines, three driver versions and eight setups (seven pairs, and three RTX 3090s together), every
+word of every copy checked: about 21 hours of tests, plus a four-hour stress of the NCCL fork on three RTX 3090s with
+every answer identical to stock NCCL ([nccl.md](nccl.md#three-rtx-3090s-on-driver-615-a-four-hour-stress)). Every pair
+since, and the ones not tested yet: [compatibility.md](../compatibility.md).
+
+<a id="results"></a>
+## Summary
 
 Copies of 1 GiB into the first card's memory / into the second card's, every word checked, against CUDA's
 `cudaMemcpyPeer`, which goes through host RAM for every one of these pairs:

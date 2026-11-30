@@ -1,0 +1,94 @@
+# Changelog
+
+What changed when, newest first: DRMShare's `nvidia-drm` change, the NCCL fork, llama.cpp-drmshare, the boot install
+and these pages. The guides describe the current state only; the dates live here.
+
+## 2026-11-30
+
+- **These pages reorganised by reader**: a short README, a [quick start](docs/quick-start.md), the guides, reference
+  pages, and every measurement in [docs/results](docs/results/README.md). Every old link still lands: moved sections
+  are listed at the end of the page they left, with their old anchors.
+- **NCCL fork on NVIDIA's NCCL 2.32.7**: branch `2.32.7-drmshare`, the same commits replayed onto NVIDIA's `v2.32.7-1`
+  tag. Release [v2.32.7-drmshare.1](https://github.com/Cinderella-Man/nccl-drmshare/releases/tag/v2.32.7-drmshare.1)
+  (`d7ad28e`). The older 2.32.6 branch and its releases stay as they were.
+- **NCCL fork v2.32.7-drmshare.2** (`44bb010`): the first pair without DRMShare is also said on standard error when
+  `NCCL_DEBUG` is off. Before, only a WARN line said so, which NCCL prints only when `NCCL_DEBUG` asks for it. Seen on
+  three RTX 3090s: a model server running as a systemd service, whose user was in no `render` group, sent every pair
+  through host memory without a word. Tested before release on both test machines.
+- **The render group for every program that uses the fork**, services included:
+  [nccl.md](docs/nccl.md#what-you-need) and [troubleshooting](docs/troubleshooting.md#nccl-every-pair-goes-through-host-memory-only-in-a-service).
+- **The P2P guide's patched driver with DRMShare's change, at every boot**: one build, one boot install
+  ([boot-install.md](docs/boot-install.md#with-the-p2p-guides-patched-driver-one-build-one-install)). Tested over a
+  reboot on three RTX 3090s, then with a new kernel, the rebuild and a kernel not yet booted, using a second installed
+  kernel.
+
+## 2026-11-29
+
+- **The NCCL fork works with one process per GPU**: PyTorch DDP, vLLM, `torchrun`, `mpirun`
+  ([nccl.md](docs/nccl.md#one-process-per-gpu-pytorch-vllm-torchrun-mpirun)). Before, it needed one process for all
+  GPUs, as llama.cpp runs.
+- **Prebuilt downloads** of the fork, for CUDA 12.9 and 13.5, from
+  [v2.32.6-drmshare.1](https://github.com/Cinderella-Man/nccl-drmshare/releases/tag/v2.32.6-drmshare.1) (`88ae22c`) on.
+  Before, it had to be built.
+- **16 MiB buffers for the fork's large lane** (`NCCL_DRMSHARE_BUFFSIZE`), 4-10 % faster at large sizes than NCCL's
+  4 MiB.
+- **Every collective uses the two lanes** (`NCCL_DRMSHARE_SPLIT_BYTES`): all-gather and reduce-scatter by their total
+  size, broadcast, reduce, send/receive. Until then all-reduces only.
+- **The fork chooses read or write mode** (`NCCL_DRMSHARE_AUTO_PULL`, on by default). Before, every card wrote into the
+  other. In the evening: **one mode for all the cards of a job**
+  ([v2.32.6-drmshare.2](https://github.com/Cinderella-Man/nccl-drmshare/releases/tag/v2.32.6-drmshare.2), `ca307b7`).
+  The per-pair rule before that is `NCCL_DRMSHARE_AUTO_PULL=2` now.
+- **With real CUDA P2P too**: P2P for the small lane, DRMShare in read mode for the large one
+  (`NCCL_DRMSHARE_OVER_P2P=auto`, fork commit `3695c41`,
+  [v2.32.6-drmshare.3](https://github.com/Cinderella-Man/nccl-drmshare/releases/tag/v2.32.6-drmshare.3)). Before, P2P
+  came first everywhere, as `NCCL_DRMSHARE_OVER_P2P=0` still does.
+- **`NCCL_P2P_READ_ENABLE=1`** recommended for stock NCCL with real P2P and every card on CPU lanes.
+- **vLLM on a Tesla V100** through volta-forever, with `tools/vllm-volta`.
+- **Boot install**: [`scripts/drmshare-boot`](docs/boot-install.md), tested with four reboots on the closed 580 and on
+  615 without a reboot.
+- **The machine reset** with both cards of a pair named in `NCCL_DRMSHARE_NOREAD`, one behind a B550's chipset
+  ([troubleshooting](docs/troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
+- `tools/which-setup.py` and the which-setup picture; the benchmark tools in `tools/nccl-bench/`.
+- "Experimental" said once, in the README, instead of on every page.
+
+## 2026-11-28
+
+- Tesla V100 + RTX 3080 12 GB on 580, the RTX 3080's window enlarged from 256 MB to 16 GB.
+- [dmabuf-615.md](docs/dmabuf-615.md)'s D0 to D3 run again as written, from a fresh clone, on three RTX 3090s.
+- Reports about DRMShare, the NCCL fork and llama.cpp-drmshare go to this repository's issues; reports about CUDA P2P to
+  the P2P guide's.
+
+## 2026-11-27
+
+- **The fork checks every pair before using it**: a pair that fails goes through host memory.
+- **`readback` became the fork's default ordering.** `release`, the default until then, is an opt-in for machines where
+  every card's link is fast: a slow link breaks it, even on other pairs and in other programs.
+- **`NCCL_DRMSHARE_CHANNEL_MIX`**: part of the large lane's channels card to card, the rest through host memory.
+- The fork on a GTX 750 Ti (Maxwell), on three RTX 3090s for four hours on driver 615, and in rings over three, four and
+  five GPU generations ([results](docs/results/README.md)).
+- NVIDIA's `ForceP2P` key tried in the swapped slot layout and with a GTX 750 Ti
+  ([how-it-works.md](docs/how-it-works.md#nvidias-forcep2p-key-the-kernel-says-yes-cuda-still-says-no)).
+
+## 2026-11-26
+
+- **Hidden GEM renamed DRMShare.** "Hidden GEM" was long, and its short form read as HGEMM to GPU people. DRM says where
+  it comes from: the kernel's Direct Rendering Manager, `nvidia-drm`. GitHub forwards the old repository's URLs.
+- **The NCCL fork** (`nccl-drmshare`, on NCCL 2.32.6) with its DRMShare transport, and its first results on the Tesla
+  V100 + RTX 3090.
+- **Four commits in llama.cpp-drmshare for llama.cpp's CUDA backend**: the tensor-parallel changes of
+  [nccl.md](docs/nccl.md#faster-llamacpp-drmshares-tensor-parallel-changes).
+- The V100 + RTX 3090 measured in both slot layouts; NVIDIA's `ForceP2P` key tried with the V100.
+
+## 2026-11-25
+
+- **These pages moved here from the P2P guide**, with their history, into their own repository.
+- llama.cpp across an RTX 2060 + RTX 3060 on drivers 580, 595 and 615
+  ([test-rig log](docs/results/test-rig-log.md)).
+- llama.cpp-drmshare commit `4edab03`: ggml-vulkan's devices released at exit, against a crash at exit on driver 615.
+
+## 2026-11-24
+
+- **The `nvidia-drm` change, then called Hidden GEM**: the Tesla V100 pairs on NVIDIA's closed 580.178.04, verified on
+  two machines.
+- The port to driver 615 (Ubuntu's 615.71.09 open packages), verified on an RTX 2060 + RTX 3060; the same pair on 580
+  (open modules) and 595.

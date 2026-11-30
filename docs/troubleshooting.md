@@ -1,11 +1,22 @@
 # Troubleshooting
 
-Problems that came up with DRMShare and the programs that use it. The hardware-side problems (a board that does not
-carry peer traffic, a chipset that drops peer reads, the machine reset under heavy reads in both directions) are the
-same as for CUDA P2P. The ones memory sharing ran into are below; the P2P guide's
+Problems that came up with DRMShare and the programs that use it, each with its symptom, its cause where known, and
+what to do.
+
+| Symptom | Section |
+|---|---|
+| A Tesla V100 stops answering (`Xid 62`), or the reading card gets `0xffffffff` | [A Tesla V100 in a chipset slot freezes](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory) |
+| A copy finishes without an error, but nothing arrived | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives), [a board that does not carry peer traffic](#on-a-board-that-does-not-carry-peer-traffic) |
+| The whole machine resets; the next boot logs `data fabric sync flood` | [The machine resets](#the-machine-resets-data-fabric-sync-flood) |
+| A card on an x1 riser falls off the bus (`Xid 79`) when the driver starts | [A card on a PCIe x1 riser](#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it) |
+| The kernel log fills with `dmaAllocMapping_GM107` lines while a model loads | [Static BAR1](#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space) |
+| `peer_vidmem_dmabuf` is missing after a reboot with the boot install | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
+| The NCCL fork goes through host memory only when run as a service | [NCCL in a service](#nccl-every-pair-goes-through-host-memory-only-in-a-service) |
+
+The hardware-side problems are the same as for CUDA P2P: a board that does not carry peer traffic, a chipset that
+drops peer reads, the machine reset under heavy reads in both directions. The P2P guide's
 [troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md)
-and [boards](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md) pages have
-the CUDA side.
+has the CUDA side.
 
 ## A Tesla V100 in a chipset slot freezes (Xid 62) while another card reads its memory
 
@@ -85,12 +96,17 @@ was byte-exact ([the P2P guide's issue #5](https://github.com/Cinderella-Man/how
 
 ## On a board that does not carry peer traffic
 
-The change removes NVIDIA's software refusals, not the hardware's: the data still travels from one card to the other
-over PCIe, and the board has to route it. Tested on the P106-090 mining board from
-[pascal-and-volta.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md#the-test-on-a-mining-box-the-driver-said-yes-the-hardware-said-no): Celeron
-3865U (Intel Sunrise Point-LP chipset), nine P106-090 behind two ASMedia ASM1184e switches, IOMMU translated, the same
-driver 580.178.04, with `nvidia-drm` built from [V2](volta-dmabuf.md#v2-build-nvidia-drm-with-the-option)'s steps. Writes only
-(`NO_READ=1`), 64 MiB, both directions:
+**Symptom:** the import works and the copy engine "finishes", but no word arrives. Nothing is logged: no IOMMU fault,
+no PCIe error, no GPU error.
+
+**Cause:** DRMShare removes NVIDIA's software refusals, not the hardware's. The data still travels from one card to
+the other over PCIe, and the board has to route it. Some boards do not.
+
+Tested on the P106-090 mining board from
+[pascal-and-volta.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md#the-test-on-a-mining-box-the-driver-said-yes-the-hardware-said-no):
+a Celeron 3865U (Intel Sunrise Point-LP chipset), nine P106-090 behind two ASMedia ASM1184e switches, the IOMMU
+translated, driver 580.178.04, with `nvidia-drm` built from [V2](volta-dmabuf.md#v2-build-nvidia-drm-with-the-option)'s
+steps. Writes only (`NO_READ=1`), 64 MiB, both directions:
 
 | Path between the two cards | Import | Words that arrived |
 |---|---|---|
@@ -99,16 +115,14 @@ driver 580.178.04, with `nvidia-drm` built from [V2](volta-dmabuf.md#v2-build-nv
 | Chipset root port and a card behind a switch | works | **0 of 16,777,216** |
 
 The software side works on Pascal too: the stock module refused the import, the changed one accepted it. Then the copy
-engine "finished" (0.21 GB/s) and nothing arrived, on every path, with nothing in the kernel log: no IOMMU fault, no
-PCIe error, no GPU error. So run [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks every
-word, on every new board before trusting it. What is known per board: [boards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md).
+engine "finished" (0.21 GB/s) and nothing arrived, on every path.
 
-**Two cards behind one AMD chipset** fail the same silent way on the test rig's B550 board: the chipset's ports answer a
-request from one of its slots to another with Unsupported Request, so every word of the copy is lost, while each of the
-two cards shares memory with a card in the CPU slot without a single wrong word. With the IOMMU translating, the traffic
-goes to the CPU and back down instead and jams the chipset. Details and the error registers that show it:
-[troubleshooting](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives). At most one
-card behind such a chipset; more cards need CPU lanes.
+Two cards behind one AMD chipset fail the same silent way
+([above](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
+
+**What to do:** run [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks
+every word, on every new board before trusting it. At most one card behind a chipset; more cards need CPU lanes. What
+is known per board: [boards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md).
 
 ## The machine resets: `data fabric sync flood`
 

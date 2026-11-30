@@ -1,9 +1,10 @@
 # DRMShare on each NVIDIA driver version
 
-Where the memory sharing of [volta-dmabuf.md](volta-dmabuf.md) and [dmabuf-615.md](dmabuf-615.md) was tested, branch by
-branch, and which version of the `nvidia-drm` change (**DRMShare**) each driver takes. The same idea everywhere: one opt-in option in
-`nvidia-drm` lets Vulkan on one card import another card's video memory through a dma-buf. Not CUDA P2P: Vulkan
-programs only ([what this is, and what it is not](how-it-works.md#what-this-is-and-what-it-is-not)).
+Which version of DRMShare's `nvidia-drm` change each NVIDIA driver branch takes, and how to build it for a version
+that [volta-dmabuf.md](volta-dmabuf.md) (580) and [dmabuf-615.md](dmabuf-615.md) (615) do not cover. The idea is the
+same everywhere: one opt-in option in `nvidia-drm` lets Vulkan on one card import another card's video memory through a
+dma-buf. It is not CUDA P2P ([how it works](how-it-works.md#what-this-is-and-what-it-is-not)). The results on each
+driver: [results/copies.md](results/copies.md).
 
 ## The branches
 
@@ -37,17 +38,22 @@ make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 modinfo -F parm nvidia-drm.ko | grep peer
 ```
 
-For 580 and 590 take `tools/open-gpu-kernel-modules-580` instead. `--deepen=1` fetches the commit's parent, which the
-diff needs (`--depth 2` alone would not, once D1 or V2 has fetched the submodule one commit deep). Before `patch`, apply the files in `patches/` that `dkms.conf` lists for your kernel (`PATCH[n]`, matched
-against `uname -r` by `PATCH_MATCH[n]`), as DKMS does: on kernel 7.0, Ubuntu's 615 lists two (see dmabuf-615.md D1),
-Ubuntu's 595 none. Then load and test as in [dmabuf-615.md](dmabuf-615.md) D2 and D3.
+- For 580 and 590, take `tools/open-gpu-kernel-modules-580` instead.
+- `--deepen=1` fetches the commit's parent, which the diff needs. `--depth 2` alone would not, once D1 or V2 has
+  fetched the submodule one commit deep.
+- Before `patch`, apply the files in `patches/` that `dkms.conf` lists for your kernel, as DKMS does. Each `PATCH[n]`
+  is matched against `uname -r` by `PATCH_MATCH[n]`. On kernel 7.0, Ubuntu's 615 lists two (see
+  [dmabuf-615.md D1](dmabuf-615.md#d1-build-nvidia-drm-with-the-option)), Ubuntu's 595 none.
+- Then load and test as in [dmabuf-615.md](dmabuf-615.md) D2 and D3.
+- On 595, static BAR1 needs a different key: the per-card form misses one card
+  ([troubleshooting](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)).
 
 To load it at every boot instead, [`scripts/drmshare-boot`](../scripts/drmshare-boot) does the same steps for the
-installed driver (the 580 version below 595, the 615 version from 595 on; the distribution fixes for each kernel) and
-keeps the module in step with kernel and driver updates ([boot-install.md](boot-install.md)).
+installed driver: the 580 version below 595, the 615 version from 595 on, and the distribution fixes for each kernel.
+It keeps the module in step with kernel and driver updates ([boot-install.md](boot-install.md)).
 
-[`scripts/drv-test.sh`](../scripts/drv-test.sh) does all of it in one go for the running driver (the distribution
-patches, the diff, the build, the module swap and every test); [`scripts/switch-driver.sh`](../scripts/switch-driver.sh)
+[`scripts/drv-test.sh`](../scripts/drv-test.sh) does all of it in one go for the running driver: the distribution
+patches, the diff, the build, the module swap and every test. [`scripts/switch-driver.sh`](../scripts/switch-driver.sh)
 and [`scripts/run-driver.sh`](../scripts/run-driver.sh) put another driver version in place first. That is how every
 row above was made ([test-rig log](results/test-rig-log.md)).
 
@@ -57,6 +63,6 @@ Sections that were on this page, for older links:
 
 | Section | Now in |
 |---|---|
-| <a id="results"></a>Results | [results/copies.md](results/copies.md#results) |
+| <a id="results"></a>Results | [results/copies.md](results/copies.md#every-driver-one-table) |
 | <a id="llamacpp-on-each-driver"></a>llama.cpp on each driver | [results/llama-vulkan.md](results/llama-vulkan.md#llamacpp-on-each-driver) |
 | <a id="not-tested-yet"></a>Not tested yet | [compatibility.md](compatibility.md#not-tested-yet) |

@@ -1,9 +1,10 @@
 # Machine setup: BIOS, IOMMU, and a memory window at least as large as each card's memory
 
-Memory sharing moves data through each card's memory window (BAR1, `Region 1` in `lspci`), so a card can share only
-what fits that window, and the IOMMU must let one card's copies into the other. This page has every step for that, the
-same as the P2P guide's procedure steps 1, 4, 4b and 16a. Then go on with your driver's page: [volta-dmabuf.md](volta-dmabuf.md)
-(V100, Pascal, Maxwell on driver 580) or [dmabuf-615.md](dmabuf-615.md) (Turing and newer on 615).
+Memory sharing moves data through each card's memory window: BAR1, `Region 1` in `lspci`. A card can share only what
+fits that window, and the IOMMU must let one card's copies into the other. This page has every step for that. They are
+the same as the P2P guide's procedure steps 1, 4, 4b and 16a. Then go on with your driver's page:
+[volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card on driver 580, or
+[dmabuf-615.md](dmabuf-615.md) for Turing and newer on 615.
 
 The commands on these pages run from this repository, cloned to `~/drmshare`:
 
@@ -11,16 +12,33 @@ The commands on these pages run from this repository, cloned to `~/drmshare`:
 git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
 ```
 
-**Which setup fits your cards, and what is done already:** [`which-setup.py`](../tools/which-setup.py) reads each
-card's generation, slot, BAR1, the IOMMU, the driver, the CUDA toolkits, PyTorch (with `--python <venv>/bin/python`)
-and DRMShare's option, names the setup for each pair (CUDA P2P where it is possible, DRMShare and its NCCL fork where
-it is not, system RAM between two cards behind one chipset), marks each step on this page and the next ones done or to
-do, and prints Ubuntu's commands for what is left (the closed driver 580 for a Tesla V100, a CUDA 12 toolkit, PyTorch's
-CUDA 12.6 build). It changes nothing; run it now and after each step.
+## Check the machine with which-setup.py
+
+[`tools/which-setup.py`](../tools/which-setup.py) tells you which setup fits your cards and what is done already. Run it
+now and after each step:
 
 ```bash
 python3 ~/drmshare/tools/which-setup.py
 ```
+
+Without a clone, the same script runs on its own; Python 3 is all it needs:
+
+```bash
+curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
+```
+
+- **What it reads:** each card's generation and where it sits (CPU lanes, the chipset, a switch), BAR1, the IOMMU,
+  the driver, whether CUDA offers P2P between each pair now, and whether DRMShare's option is loaded, by hand or at
+  every boot.
+- **What it checks against your cards:** cards the driver does not run (a Tesla V100 under the open modules), the
+  driver branch (the closed 580 for Volta, Pascal and Maxwell), every CUDA toolkit installed (CUDA 13 cannot build for
+  those cards) and PyTorch. Give it `--python <venv>/bin/python` to check that PyTorch has kernels for every card.
+- **What it prints:** the setup for each pair: CUDA P2P where it is possible, DRMShare and its NCCL fork where it is
+  not, system RAM between two cards behind one chipset. Then each step, on this page and the next ones, marked done or
+  to do. For what is left it prints Ubuntu's commands, to run yourself: for example the closed driver 580 for a Tesla
+  V100, a CUDA 12 toolkit, or PyTorch's CUDA 12.6 build.
+- **It changes nothing.** `python3 which-setup.py --test` also copies 64 MiB each way between every pair CUDA offers
+  P2P for and checks every byte: CUDA saying "OK" does not prove the data arrives.
 
 ## 1. BIOS
 

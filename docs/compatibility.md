@@ -1,6 +1,41 @@
 # Compatibility
 
-Every pair of cards and every driver tried so far, and what has not been tried.
+Which page fits your cards, what decides whether DRMShare works on a machine, every pair tried so far, and what
+has not been tried yet.
+
+## Which page is yours
+
+| Your cards | Driver | Follow | Tested |
+|---|---|---|---|
+| Tesla V100 + a GeForce card (Volta + Ampere, Turing or Pascal), or two V100s; a Maxwell or Pascal card with a newer one | NVIDIA's driver 580 (the closed package: the open modules do not run Volta, Pascal or Maxwell) | [volta-dmabuf.md](volta-dmabuf.md) | **works**: V100 + RTX 3090, V100 + RTX 2060, V100 + GTX 1070 Ti, V100 + GTX 1650 SUPER ([three cards](results/copies.md#v100--gtx-1650-super-volta--turing-tu116-three-cards-in-one-machine)); two V100s; GTX 750 Ti + RTX 3090 ([Maxwell](results/copies.md#gtx-750-ti--rtx-3090-maxwell--ampere-no-v100)) |
+| Two or more cards of Turing or newer, any generations | Ubuntu's driver 615 (or 595) | [dmabuf-615.md](dmabuf-615.md) | **works**: RTX 2060 + RTX 3060; three RTX 3090s ([D5](results/copies.md#d5-three-rtx-3090s)) |
+| Another driver version (580 open modules, 590, 610, 620) | | [dmabuf-drivers.md](dmabuf-drivers.md) | 580 open modules **works**; 590, 610, 620: the change applies, not run |
+| Any of the above, for CUDA programs that exchange data through NCCL: llama.cpp's CUDA backend, PyTorch DDP, vLLM | the same as your cards' row | [nccl.md](nccl.md): the NCCL fork, a drop-in `libnccl.so.2` | **works**: GPT training 20-26 % faster than stock NCCL through host RAM (V100 + RTX 3090, RTX 2060 + V100), vLLM prompts +15-17 % (RTX 2060 + RTX 3090; V100 + RTX 3090 through volta-forever), three RTX 3090s for four hours with every answer identical to stock NCCL; where real CUDA P2P works too, as fast as P2P or faster ([with real CUDA P2P too](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)) |
+| One model across both cards with llama.cpp | any of the above | [benchmarks/llama](../benchmarks/llama/README.md), [volta-dmabuf.md V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory) | **works**: Qwen3.8-27B on V100 + RTX 3090, on RTX 2060 + RTX 3060 and on three RTX 3090s |
+
+The P2P guide keeps the same list: [When P2P is not possible](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus#when-p2p-is-not-possible-drmshare).
+
+## What decides whether it works on your machine
+
+Four things:
+
+- **The board must carry peer traffic**, as for CUDA P2P. On a mining board with PCIe switches nothing arrived, and
+  nothing said so ([troubleshooting](troubleshooting.md#on-a-board-that-does-not-carry-peer-traffic); what is known
+  per board: the P2P guide's [boards page](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md)).
+  The same between two cards behind one AMD chipset: keep at most one card there, the others on CPU lanes
+  ([troubleshooting](troubleshooting.md#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
+- **A card shares only what fits its memory window** (BAR1), and that needs **Above 4G Decoding** on in the BIOS
+  ([BIOS](machine-setup.md#1-bios)). RTX 30 cards and newer show all their memory with *Re-Size BAR Support* on; a
+  card left at 256 MB (Turing, or a vBIOS or BIOS without Resizable BAR) shares buffers up to 224 MiB, and
+  [machine-setup.md](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) enlarges it with
+  geforce-bar1-resize. Pascal and Maxwell cards (a GTX 1070 Ti, a GTX 750 Ti) keep a fixed 256 MB window: buffers of up to about
+  192-224 MiB.
+- **Programs that map a lot of video memory** (llama.cpp with Resizable BAR) need the driver's static BAR1 off,
+  `RMForceStaticBar1=0`, for every card ([troubleshooting](troubleshooting.md)).
+- **Where a Tesla V100 sits, if other cards read its memory.** In a slot wired through the board's chipset, a V100
+  whose memory another card reads in large pieces can freeze when a program starts or stops on it. In a CPU slot it
+  passed every run, and writing into it is safe in either slot: that is all llama.cpp does
+  ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)).
 
 ## Every pair so far
 
@@ -39,11 +74,10 @@ Driver 580 (Tesla V100, Pascal, Maxwell):
 Driver 615:
 
 - Ada, Hopper and Blackwell cards. 615 runs them on the same driver code, so they should behave the same.
-- This module together with the P2P guide's patched driver (it was built from and loaded with Ubuntu's stock modules).
 - The boot install's reboot on 615 (the reload through `modprobe` was tested, [boot-install.md](boot-install.md)).
 
 Other driver versions:
 
 - The 580 version on 590.
 - 610 and 620: NVIDIA's own installers, which do not carry Ubuntu's kernel 7.0 fixes.
-- Maxwell, Ada, Hopper and Blackwell cards.
+- Ada, Hopper and Blackwell cards.

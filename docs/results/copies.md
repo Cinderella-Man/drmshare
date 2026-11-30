@@ -2,7 +2,7 @@
 
 DRMShare's copy test on every pair and driver, every word checked.
 
-## Results
+## Every driver, one table
 
 Copies into the first card's memory / into the second card's memory, 1 GiB, every word checked. "Through system memory"
 is CUDA's own `cudaMemcpyPeer`, which goes through host RAM for every pair here.
@@ -27,7 +27,9 @@ share: a 256 MB window (GTX 1070 Ti; RTX 2060 before [machine-setup.md step 3](.
 Software: Ubuntu 26.04.1, kernel 7.0.0-44, Ubuntu's driver packages (DKMS), `iommu=pt`, B550 board with a Ryzen 9
 3900X; the two V100s on Ubuntu 24.04.5, kernel 7.0.0-43, ASUS TUF GAMING B450-PLUS II with a Ryzen 7 5700X.
 
-## Test rigs
+## Tesla V100 pairs on driver 580
+
+### Test rigs
 
 | | Two V100s | V100 + RTX 3090 (the test rig) |
 |---|---|---|
@@ -40,7 +42,7 @@ Software: Ubuntu 26.04.1, kernel 7.0.0-44, Ubuntu's driver packages (DKMS), `iom
 Both run `iommu=pt` ([machine-setup.md step 2](../machine-setup.md#2-iommu-in-passthrough-mode)). A V100 PCIe has no fan: give
 it airflow straight through its fins. It takes an 8-pin CPU (EPS) power plug, not a PCIe one.
 
-## Tesla V100 + RTX 3090, against CUDA P2P
+### Tesla V100 + RTX 3090, against CUDA P2P
 
 | | Through host RAM (CUDA today) | **dma-buf route** | Real CUDA P2P, RTX 3090 pair ([benchmarks.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/benchmarks.md)) |
 |---|---|---|---|
@@ -49,7 +51,9 @@ it airflow straight through its fins. It takes an 8-pin CPU (EPS) power plug, no
 | A small (4-byte) copy | 17.0 / 19.5 µs | **1.0-2.4 / 2.1-3.1 µs** | 1.06 / 1.90 µs |
 | Byte-exact checks | | 20 runs x 1 GiB, 0 wrong words | |
 
-## V5. Results
+Same two slots in all three columns, so the same PCIe ceiling: the V100's chipset slot (PCIe 3.0 x4).
+
+### V5. Results
 
 V100 + RTX 3090, 64 MiB, every word checked. The V100 sits in the B550 board's chipset slot, **PCIe 3.0 x4** (about 3.3 GB/s each way at most),
 the RTX 3090 in a CPU slot (PCIe 4.0 x16): the x4 link sets every speed below, for any route between the two cards.
@@ -67,7 +71,7 @@ the 3090's memory drop (2.93 GB/s at 64 MiB): write across, do not read across.
 Two V100s on the second machine: 1.67 / 1.63 GB/s writes, 0.91 / 1.12 GB/s reads, 20/20 soak runs byte-exact. NVIDIA's
 native CUDA P2P between the same two V100s: 1.62 / 1.67 GB/s. Both are capped by that board's PCIe 2.0 x4 chipset slot.
 
-### V100 + RTX 2060 (Volta + Turing)
+#### V100 + RTX 2060 (Volta + Turing)
 
 Same test rig, the V100 still in the chipset slot (PCIe 3.0 x4), an RTX 2060 (TU104) in the CPU slot (PCIe 3.0 x16);
 same driver and steps.
@@ -92,7 +96,7 @@ Soak, 20 runs at 1 GiB, one direction at a time: 20/20 `ALL OK`, 0 wrong words, 
 writes 2.91 / 3.28 GB/s, reads 1.15 / 1.61 GB/s, 4-byte copy 2.15 / 3.18 µs (the V100's memory / the 2060's memory).
 Both ways at once gives the same 5.62 GB/s as with the RTX 3090: the V100's chipset slot is the ceiling for every pair.
 
-### V100 + GTX 1070 Ti (Volta + Pascal)
+#### V100 + GTX 1070 Ti (Volta + Pascal)
 
 Same test rig and steps, the RTX 2060 swapped for a GTX 1070 Ti (GP104) in the CPU slot (PCIe 3.0 x16; the V100 still
 in the PCIe 3.0 x4 chipset slot). Stock `nvidia-drm` refuses the
@@ -117,7 +121,7 @@ words, nothing new in the kernel log. Medians: writes 2.96 / 3.28 GB/s, reads 1.
 With this card, CUDA's copy through system memory is almost as fast for big copies; what the memory sharing adds is the
 small copy (9-12 times shorter) and the same 5.6 GB/s both ways as with the other two cards.
 
-### GTX 750 Ti + RTX 3090 (Maxwell + Ampere), no V100
+#### GTX 750 Ti + RTX 3090 (Maxwell + Ampere), no V100
 
 The same board and driver (closed 580.178.04), the V100 swapped for a **GTX 750 Ti** (GM107, Maxwell, 2 GB) in the same
 PCIe 3.0 x4 chipset slot, the RTX 3090 in the CPU slot (PCIe 4.0 x16). 580 is NVIDIA's last branch for Maxwell, and only
@@ -148,7 +152,7 @@ for this pair does not work, also with NVIDIA's `ForceP2P` key ([below](../how-i
 As a llama.cpp partner a 750 Ti only costs speed (Qwen3.8-27B with DFlash2: 98 tokens/s on the RTX 3090 alone, 22.5
 split across both): this pair shows coverage, not a gain.
 
-### V100 + GTX 1650 SUPER (Volta + Turing TU116), three cards in one machine
+#### V100 + GTX 1650 SUPER (Volta + Turing TU116), three cards in one machine
 
 The same board and driver, three generations at once (2026-11-27): the V100 in the CPU slot (PCIe 3.0 x16), an RTX 3090
 in the chipset's x16-size slot (PCIe 3.0 x4), and a **GTX 1650 SUPER** (TU116, 4 GB, its window 256 MB at most) on a
@@ -196,7 +200,7 @@ The NCCL fork on the V100 + GTX 1650 SUPER, one ring over all three, and llama.c
 The same speeds as [route 2 of mixed-generations.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/mixed-generations.md) (writes through the other card's memory
 window with the P2P guide's patched driver, 2.93 / 3.28 GB/s): the same PCIe path, here on NVIDIA's stock driver.
 
-## Test rig
+### Test rig
 
 | | |
 |---|---|
@@ -205,7 +209,7 @@ window with the P2P guide's patched driver, 2.93 / 3.28 GB/s): the same PCIe pat
 | GPU in the chipset slot | RTX 2060, PCIe 3.0 x4, 8 GB window ([machine-setup.md step 3](../machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)) |
 | Software | Ubuntu 26.04.1, kernel 7.0.0-44, `nvidia-driver-615-open` 615.71.09 (Ubuntu's packages, DKMS), `iommu=pt`, Ubuntu's CUDA 12.4 for the baseline |
 
-## Results
+### Copies on driver 615
 
 1 GiB in each direction, every word checked:
 
@@ -222,6 +226,10 @@ Soak, 20 runs at 1 GiB, writes and reads, 10 in each direction: 20/20 `ALL OK`, 
 the kernel log. Both cards ran `keep_busy` through the soak, so its speeds are not comparable and not shown.
 
 Both ways at once gives 5.62 GB/s, the same as every V100 pair on 580: the x4 chipset slot is the ceiling.
+
+### The steps run again on three RTX 3090s
+
+[D0 to D3](../dmabuf-615.md) were run again as written on 2026-11-28, from a fresh clone, on three RTX 3090s on another machine (AMD X570, one card behind the chipset, 256 MB windows): D0's checks (615 was already installed), D1 in 27 s, D2 `Y`, and D3 `ALL OK` in all four directions tried, 0 wrong words, 6.60 GB/s through the chipset's x4 link and 13.2 GB/s between the two cards on CPU lanes.
 
 ## D5. Three RTX 3090s
 

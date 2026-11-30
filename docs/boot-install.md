@@ -1,16 +1,20 @@
 # Boot install: DRMShare's nvidia-drm at every boot
 
-[volta-dmabuf.md V3](volta-dmabuf.md#v3-load-it-until-the-next-reboot) and
-[dmabuf-615.md D2](dmabuf-615.md#d2-load-it-until-the-next-reboot) load the changed `nvidia-drm` by hand, with the
-display manager stopped, and a reboot brings the stock module back. [`scripts/drmshare-boot`](../scripts/drmshare-boot)
-installs it instead, so that every boot loads it with `peer_vidmem_dmabuf=1`, and keeps it in step with kernel and
-driver updates. It replaces none of the driver's own files: the stock `nvidia-drm` stays where it is, and the machine
-goes back to it by itself whenever DRMShare's module would not fit.
+Loaded by hand ([volta-dmabuf.md V3](volta-dmabuf.md#v3-load-it-until-the-next-reboot),
+[dmabuf-615.md D2](dmabuf-615.md#d2-load-it-until-the-next-reboot)), the changed `nvidia-drm` needs the display manager
+stopped, and a reboot brings the stock module back. [`scripts/drmshare-boot`](../scripts/drmshare-boot) installs it
+instead. Every boot then loads it with `peer_vidmem_dmabuf=1`, and it stays in step with kernel and driver updates.
 
-For NVIDIA's closed driver 580 (Tesla V100, Pascal, Maxwell) and Ubuntu's open 595 and 615 (Turing and newer), the
-same command. Tested on 2026-11-29: with four reboots on the closed 580 (a Tesla V100 + RTX 3090 + RTX 2060, Ubuntu
-26.04, DKMS), and on Ubuntu's open 615 without a reboot (three RTX 3090s: installed, then the module loaded through
-`modprobe` as udev loads it at boot).
+- It replaces none of the driver's own files. The stock `nvidia-drm` stays where it is.
+- The machine goes back to the stock module by itself whenever DRMShare's module would not fit.
+- The same command serves NVIDIA's closed driver 580 (Tesla V100, Pascal, Maxwell) and Ubuntu's open 595 and 615
+  (Turing and newer).
+- Tested with four reboots on the closed 580 (a Tesla V100 + RTX 3090 + RTX 2060, Ubuntu 26.04, DKMS). On Ubuntu's
+  open 615 it was tested without a reboot: installed on three RTX 3090s, then the module loaded through `modprobe` as
+  udev loads it at boot. Details: [Tested](#tested).
+
+With the P2P guide's patched driver, use that driver's own boot install instead:
+[one build, one install](#with-the-p2p-guides-patched-driver-one-build-one-install).
 
 ## What it does
 
@@ -78,7 +82,7 @@ out of the initramfs (below), because a driver loaded from the initramfs comes b
   ```
 
   The console and boot splash then switch to the NVIDIA driver a few seconds later in the boot.
-- **Secure Boot off** ([BIOS](../README.md#bios)). With Secure Boot on, the tool signs the module with Ubuntu's MOK
+- **Secure Boot off** ([BIOS](machine-setup.md#1-bios)). With Secure Boot on, the tool signs the module with Ubuntu's MOK
   (the key DKMS uses, `/var/lib/shim-signed/mok/`) and refuses if none is enrolled, printing how to enroll one; that
   path was not tested.
 - **Not with the P2P guide's patched driver**: the tool refuses when the guide's patched modules own the driver for the

@@ -4,25 +4,59 @@ The reference for [nccl.md](nccl.md): every setting, the pair check and ordering
 
 ## Settings
 
-| Setting | What it does |
-|---|---|
-| `NCCL_DRMSHARE_TRANSPORT=1` | turns the transport on. With none of the `NCCL_DRMSHARE_` variables set, the fork behaves as NCCL 2.32.7 |
-| `NCCL_DRMSHARE_SPLIT_BYTES=<bytes>` | **two lanes**: collectives below go through NCCL's shared memory (about 13 µs for a small all-reduce), larger ones card to card; since 2026-11-29 every collective (all-gather and reduce-scatter by their total size, broadcast, reduce, send/receive), until then all-reduces only. llama.cpp's generation makes about 128 small all-reduces per token; without the cut each pays the copy engine's 28-45 µs. Set it only together with `NCCL_DRMSHARE_TRANSPORT=1`: alone, it sends large transfers through NCCL's socket network |
-| `NCCL_DRMSHARE_ORDER` | `readback` (the default since 2026-11-27): after each copy, 4 bytes are read back from the destination (a PCIe read cannot pass the writes before it); **0 wrong on every machine and link tested, slow ones included**; 0.5 % behind `release` in llama.cpp on a V100 + RTX 3090. `release` (the default until then): every card writes its own data into the other, each copy followed by Vulkan's release of that memory to the other device; reads nothing across. **`release` lets wrong data through whenever a link that carries peer writes is slow, in this program or another one on the same machine** (a USB x1 riser, a port running at 2.5 GT/s: [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)), and it did on a GTX 750 Ti behind a chipset ([Maxwell](results/nccl.md#maxwell-a-gtx-750-ti-with-an-rtx-3090)). Use it only where every card's link runs at 8 GT/s and x4 or wider, and after the stale-step test ([5](nccl.md#5-check-that-the-results-are-right)) passed with it on your cards; the fork warns when it sees a slow link on a pair with `release` set. `none`: no ordering, for reproducing the first version's bug only |
-| `NCCL_DRMSHARE_NOREAD=<bus id>` | `readback` only: a card whose memory must not be read by the other card fetches its data itself (slower: its copy engine then works both directions). For a **Tesla V100 in a chipset slot**, which can freeze when another card reads its memory in large bursts ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)): `readback` reads 4 bytes per step there, far from the 1 MiB bursts that stopped it (4 and 64 KiB bursts never did), but that layout was not tested with the read-backs: set it to be sure. `release` never reads across. The bus id from `nvidia-smi --query-gpu=name,pci.bus_id --format=csv`, any unique part of it (`04:00`). **Never name both cards of a pair where one is behind an AMD chipset**: both copy engines then read each other's memory through the chipset at once, and on a B550 board with an RTX 3090 behind the chipset and an RTX 2060 on CPU lanes that reset the machine ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). The value names every card whose bus id contains it, so a part all cards share (`0000:`) names them all. With a Tesla V100 on CPU lanes in the RTX 2060's place the pair ran, but at 0.9 GB/s against 2.7 for writes; between two cards on CPU ports of one split slot, both reading was faster than writing (2.74 against 2.10 GB/s). One run each, 2026-11-29. Since then the fork picks reading by itself where it is faster and both cards sit on CPU ports (`NCCL_DRMSHARE_AUTO_PULL`, next row); setting `NCCL_DRMSHARE_NOREAD` turns that choice off, and yours applies |
-| `NCCL_DRMSHARE_AUTO_PULL=0` | turns off the choice of read or write mode ([read or write mode](nccl.md#read-or-write-mode-chosen-by-the-fork), on by default since 2026-11-29); every card then writes into the other, as before. `=2`: each pair of cards chooses on its own (the rule until the evening of 2026-11-29: with three or more cards a card may then read on one pair and write on another, slower in a ring). Off as well with `NCCL_DRMSHARE_NOREAD` set, `NCCL_DRMSHARE_CHECK=0` or `NCCL_DRMSHARE_ORDER=release` |
-| `NCCL_DRMSHARE_OVER_P2P` | only where CUDA P2P works too (the P2P guide's patched driver with DRMShare's option in its `nvidia-drm`): `auto` (the default since fork commit `3695c41`, release `v2.32.6-drmshare.3`): the large lane takes DRMShare before P2P where the fork chose read mode, the small lane P2P; `0`: P2P first everywhere, as before; `1`: DRMShare first on every pair its check passes (for measuring). Set it the same on every rank ([with real CUDA P2P too](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)) |
-| `NCCL_DRMSHARE_CHANNEL_MIX=<d>:<s>` | `d` of every `d+s` channels of the large lane card to card, the other `s` through host memory. Where every card has its own CPU link, `1:3` with `NCCL_MIN_NCHANNELS=4 NCCL_MAX_NCHANNELS=4` made the fork faster than stock NCCL ([both routes at once](nccl.md#faster-on-cpu-lanes-both-routes-at-once)); unset, every channel goes card to card |
-| `NCCL_DRMSHARE_CHECK=0` | skips the pair check's writes (each card writing 4 MiB into the other before the first connection, [safe by default](#safe-by-default-every-pair-checked-readback-everywhere)); a pair that cannot reach the other then gives wrong results instead of going through host memory |
-| `NCCL_DRMSHARE_BUFFSIZE=<bytes>` | the large lane's Simple buffer: 16 MiB by default since 2026-11-29 (2 MiB steps: 4-10 % faster at large sizes than NCCL's 4 MiB); `0` keeps NCCL's size. Used only when every rank asks for the same size and `NCCL_BUFFSIZE` is not set; the small lane keeps NCCL's |
-| `NCCL_DRMSHARE_SPREAD=1` | each NCCL channel's copies on its own Vulkan queue (default: one queue): a few per cent at 4-16 MiB on three RTX 3090s, about 3 % on slow links |
-| `NCCL_DRMSHARE_BATCH=<n>` | up to `n` steps per copy-engine submission with one read-back (default 1); no gain measured so far |
-| `NCCL_DRMSHARE_PROFILE=1` | prints, for each connection when it closes, its steps, MiB, the CPU time to record and submit a step, the time from submission to completion and GB/s: for finding where time goes |
-| `NCCL_DRMSHARE_TEST_REFUSE=<a>,<b>` | for testing the fallback: refuses the pair `a` and `b` as if its check had failed (CUDA devices in one process; ranks with one process per GPU) |
+| Setting | Default | What it does |
+|---|---|---|
+| `NCCL_DRMSHARE_TRANSPORT=1` | off | Turns the transport on. With none of the `NCCL_DRMSHARE_` variables set, the fork behaves as NCCL 2.32.7. |
+| `NCCL_DRMSHARE_SPLIT_BYTES=<bytes>` | unset | **Two lanes.** Collectives below the size go through NCCL's shared memory, about 13 µs for a small all-reduce; larger ones go card to card. Every collective counts: all-gather and reduce-scatter by their total size, broadcast, reduce, send/receive. llama.cpp's generation makes about 128 small all-reduces per token; without the cut each pays the copy engine's 28-45 µs. The usual value is `4194304`, or `2097152` with `release`. Set it only together with `NCCL_DRMSHARE_TRANSPORT=1`: alone, it sends large transfers through NCCL's socket network. |
+| `NCCL_DRMSHARE_ORDER` | `readback` | How each copy is ordered before its "data ready" mark: [below](#nccl_drmshare_order-readback-or-release). |
+| `NCCL_DRMSHARE_NOREAD=<bus id>` | unset | With `readback` only: a card whose memory must not be read by the other card. [Below](#nccl_drmshare_noread-a-card-that-must-not-be-read). |
+| `NCCL_DRMSHARE_AUTO_PULL` | on | The fork's choice of read or write mode ([nccl.md](nccl.md#read-or-write-mode-chosen-by-the-fork)). `=0` turns it off: every card then writes into the other. `=2`: each pair of cards chooses on its own; with three or more cards a card may then read on one pair and write on another, slower in a ring. It is off as well with `NCCL_DRMSHARE_NOREAD` set, `NCCL_DRMSHARE_CHECK=0` or `NCCL_DRMSHARE_ORDER=release`. |
+| `NCCL_DRMSHARE_OVER_P2P` | `auto` | Only where CUDA P2P works too: the P2P guide's patched driver with DRMShare's option in its `nvidia-drm`. `auto`: the large lane takes DRMShare before P2P where the fork chose read mode, the small lane P2P. `0`: P2P first everywhere. `1`: DRMShare first on every pair its check passes, for measuring. Set it the same on every rank ([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)). |
+| `NCCL_DRMSHARE_CHANNEL_MIX=<d>:<s>` | every channel card to card | `d` of every `d+s` channels of the large lane go card to card, the other `s` through host memory. Where every card has its own CPU link, `1:3` with `NCCL_MIN_NCHANNELS=4 NCCL_MAX_NCHANNELS=4` made the fork faster than stock NCCL ([nccl.md](nccl.md#faster-on-cpu-lanes-both-routes-at-once)). |
+| `NCCL_DRMSHARE_CHECK=0` | check on | Skips the pair check's writes: each card writing 4 MiB into the other before the first connection ([below](#safe-by-default-every-pair-checked-readback-everywhere)). A pair that cannot reach the other then gives wrong results instead of going through host memory. |
+| `NCCL_DRMSHARE_BUFFSIZE=<bytes>` | 16 MiB | The large lane's Simple buffer. 16 MiB means 2 MiB steps: 4-10 % faster at large sizes than NCCL's 4 MiB. `0` keeps NCCL's size. Used only when every rank asks for the same size and `NCCL_BUFFSIZE` is not set. The small lane keeps NCCL's. |
+| `NCCL_DRMSHARE_SPREAD=1` | one queue | Each NCCL channel's copies on its own Vulkan queue: a few per cent at 4-16 MiB on three RTX 3090s, about 3 % on slow links. |
+| `NCCL_DRMSHARE_BATCH=<n>` | 1 | Up to `n` steps per copy-engine submission, with one read-back. No gain measured so far. |
+| `NCCL_DRMSHARE_PROFILE=1` | off | Prints, for each connection when it closes, its steps, MiB, the CPU time to record and submit a step, the time from submission to completion and GB/s: for finding where time goes. |
+| `NCCL_DRMSHARE_TEST_REFUSE=<a>,<b>` | unset | For testing the fallback: refuses the pair `a` and `b` as if its check had failed. CUDA devices in one process; ranks with one process per GPU. |
+
+### NCCL_DRMSHARE_ORDER: readback or release
+
+- **`readback`**, the default: after each copy, 4 bytes are read back from the destination. A PCIe read cannot pass the
+  writes before it. **0 wrong on every machine and link tested, slow ones included.** It was 0.5 % behind `release`
+  in llama.cpp on a V100 + RTX 3090.
+- **`release`**: every card writes its own data into the other, each copy followed by Vulkan's release of that memory
+  to the other device. It reads nothing across. **`release` lets wrong data through whenever a link that carries peer
+  writes is slow, in this program or another one on the same machine**: a USB x1 riser, a port running at 2.5 GT/s
+  ([tests](results/nccl.md#the-pair-check-and-readback-tests)). It did on a GTX 750 Ti behind a chipset
+  ([Maxwell](results/nccl.md#maxwell-a-gtx-750-ti-with-an-rtx-3090)).
+- **Use `release` only** where every card's link runs at 8 GT/s and x4 or wider, and after the stale-step test
+  ([step 5](nccl.md#5-check-that-the-results-are-right)) passed with it on your cards. The fork warns when it sees a
+  slow link on a pair with `release` set.
+- **`none`**: no ordering, for reproducing the first version's bug only.
+
+### NCCL_DRMSHARE_NOREAD: a card that must not be read
+
+- With `readback` only. The named card fetches its data itself instead of being read by the other card. That is
+  slower: its copy engine then works both directions. `release` never reads across.
+- It is for a **Tesla V100 in a chipset slot**, which can freeze when another card reads its memory in large bursts
+  ([troubleshooting](troubleshooting.md#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)).
+  `readback` reads 4 bytes per step there, far from the 1 MiB bursts that stopped it; 4 and 64 KiB bursts never did.
+  That layout was not tested with the read-backs: set it to be sure.
+- The value is the bus id from `nvidia-smi --query-gpu=name,pci.bus_id --format=csv`, or any unique part of it
+  (`04:00`). It names every card whose bus id contains it, so a part all cards share (`0000:`) names them all.
+- **Never name both cards of a pair where one is behind an AMD chipset.** Both copy engines then read each other's
+  memory through the chipset at once. On a B550 board with an RTX 3090 behind the chipset and an RTX 2060 on CPU
+  lanes, that reset the machine ([troubleshooting](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
+- With a Tesla V100 on CPU lanes in the RTX 2060's place, the pair ran, but at 0.9 GB/s against 2.7 for writes.
+  Between two cards on CPU ports of one split slot, both reading was faster than writing: 2.74 against 2.10 GB/s. One
+  run each.
+- The fork picks reading by itself where it is faster and both cards sit on CPU ports (`NCCL_DRMSHARE_AUTO_PULL`).
+  Setting `NCCL_DRMSHARE_NOREAD` turns that choice off, and yours applies.
 
 ## Safe by default: every pair checked, `readback` everywhere
 
-Since 2026-11-27 the fork does two things on its own that earlier needed the user:
+The fork does two things on its own:
 
 - **It checks every pair before using it.** Before the first connection between two cards, each card writes 4 MiB into
   the other's memory, reads the end of it back across, and the other card checks its own memory word for word. A pair
@@ -54,6 +88,7 @@ Since 2026-11-27 the fork does two things on its own that earlier needed the use
   across; a pair in read mode works the same way, both cards fetching. `release` (opt-in): every card pushes, and each
   copy ends with a Vulkan queue-family release to the other device. Each card has two copy queues, so pushing and
   fetching run side by side.
+- **One process per GPU.** The receiving card's buffer is still Vulkan memory exported as a dma-buf; its file descriptor crosses to the sending process through NCCL's own proxy socket, where the sending card's Vulkan imports it, and the "data ready" flags live in NCCL's shareable host memory. Pairs inside one process keep the one-process path.
 - **Simple protocol only.** NCCL's LL and LL128 protocols put their flags inside the data, which needs writes to land
   in order; a copy engine does not promise that. The small lane, which uses LL, stays on NCCL's shared memory.
 - **Two lanes** (`NCCL_DRMSHARE_SPLIT_BYTES`): each communicator gets a companion over the same GPUs that may use only
