@@ -5,8 +5,8 @@ and these pages. The guides describe the current state only; the dates live here
 
 ## 2026-11-30
 
-- **These pages reorganised by reader**: a short README, a [quick start](docs/quick-start.md), the guides, reference
-  pages, and every measurement in [docs/results](docs/results/README.md). Every old link still lands: moved sections
+- **These pages reorganised by reader**: a short README, one [setup guide](docs/guide.md) from the BIOS to the program
+  running, the detail pages, reference pages, and every measurement in [docs/results](docs/results/README.md). Every old link still lands: moved sections
   are listed at the end of the page they left, with their old anchors.
 - **NCCL fork on NVIDIA's NCCL 2.32.7**: branch `2.32.7-drmshare`, the same commits replayed onto NVIDIA's `v2.32.7-1`
   tag. Release [v2.32.7-drmshare.1](https://github.com/Cinderella-Man/nccl-drmshare/releases/tag/v2.32.7-drmshare.1)

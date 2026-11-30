@@ -6,6 +6,9 @@ same everywhere: one opt-in option in `nvidia-drm` lets Vulkan on one card impor
 dma-buf. It is not CUDA P2P ([how it works](how-it-works.md#what-this-is-and-what-it-is-not)). The results on each
 driver: [results/copies.md](results/copies.md).
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of other driver versions.
+
 ## The branches
 
 | Branch | On Ubuntu 26.04 | Change to use | Tested here |

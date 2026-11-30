@@ -1,33 +1,15 @@
 # DRMShare: share video memory between NVIDIA GPUs of different generations
 
 DRMShare lets one NVIDIA GPU copy straight into another GPU's memory over PCIe. CUDA refuses that between cards of
-different generations, so their data goes through host RAM. DRMShare works between a Tesla V100 and an RTX 3090, and
-among five generations in one machine: Maxwell, Pascal, Volta, Turing and Ampere.
-
-It is one opt-in option in `nvidia-drm`, the part of NVIDIA's Linux driver that ships as source. With it, Vulkan on one
-card can import the other card's video memory as a dma-buf. The change adds 110 to 144 lines to three files. It runs on
-NVIDIA's own drivers 580, 595 and 615, with no patched driver and no patched `libcuda`.
-
-- **Vulkan programs** use it directly, such as llama.cpp's Vulkan backend with a small change.
-- **CUDA programs that talk through NCCL** use it through an NCCL fork, a drop-in `libnccl.so.2`: llama.cpp's CUDA
-  backend, PyTorch DDP and vLLM, unchanged.
+different generations, so their data goes through host RAM. DRMShare was tested and works between cards of five
+generations in one machine: Maxwell, Pascal, Volta, Turing and Ampere.
 
 It is memory sharing, not CUDA P2P: CUDA itself still sees no peer access ([how it works](docs/how-it-works.md)).
 
 ## Which setup for your cards
 
-| Your cards | Use |
-|---|---|
-| Cards CUDA can pair, such as two RTX 3090s | CUDA P2P with a patched driver: [how-to-enable-p2p-on-nvidia-gpus](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus). It works for every CUDA program. |
-| A Tesla V100, Pascal or Maxwell card next to a card of another generation | DRMShare on NVIDIA's driver 580: [docs/volta-dmabuf.md](docs/volta-dmabuf.md) |
-| Two generations of Turing or newer, on NVIDIA's stock driver | DRMShare on driver 615: [docs/dmabuf-615.md](docs/dmabuf-615.md) |
-| PyTorch, vLLM or llama.cpp's CUDA backend on one of the two rows above | DRMShare plus the NCCL fork: [docs/nccl.md](docs/nccl.md) |
-| Two cards behind one AMD chipset, or behind a mining board's PCIe switches | Neither. The board drops the traffic between those cards: stay with host RAM. |
-
-With CUDA P2P and every card on CPU lanes, give stock NCCL `NCCL_P2P_READ_ENABLE=1`. Each card then reads from the
-other instead of writing, about 6 % faster on two RTX 3090s. Leave it off when a card sits behind the chipset.
-
-`tools/which-setup.py` asks these questions of your machine and lists the steps left. It changes nothing:
+`tools/which-setup.py` looks at your cards and the slots they sit in. It tells you which setup fits each pair of cards
+and lists the steps left. It changes nothing:
 
 ```bash
 curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
@@ -37,8 +19,14 @@ The same questions as a picture, with each setup's results at the bottom. The fi
 
 [![Running or training LLMs on two or more NVIDIA GPUs: which setup?](docs/assets/which-setup/which-setup.png)](docs/assets/which-setup/which-setup.png)
 
-<a id="which-page-is-yours"></a><a id="every-pair-so-far"></a>Every pair tested so far, and the ones not tested yet,
-are in [docs/compatibility.md](docs/compatibility.md).
+<a id="contents"></a><a id="bios"></a>
+## Set it up
+
+[docs/guide.md](docs/guide.md) takes you from the BIOS to llama.cpp, PyTorch or vLLM running across your cards, on one
+page. It covers every card DRMShare runs on: where a step differs by card, it says so.
+
+If the script or the picture names CUDA P2P for your cards (two RTX 3090s, say), follow
+[the P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus) instead.
 
 <a id="results"></a>
 ## What it gains
@@ -70,19 +58,28 @@ Rounded figures. The exact numbers, with each machine and driver, are in [docs/r
   another card reads its memory while a program starts or stops on it. Two cards behind the same AMD chipset cannot
   share at all, and nothing says so; the NCCL fork checks every pair and sends such a pair through host RAM.
 - The changed module loads by hand until the next reboot, or at every boot through `scripts/drmshare-boot`.
+- <a id="which-page-is-yours"></a><a id="every-pair-so-far"></a>Every pair tested so far, and the ones not tested
+  yet: [docs/compatibility.md](docs/compatibility.md).
 
-<a id="contents"></a><a id="bios"></a>
-## Documentation
+## More documentation
 
-Start with the [quick start](docs/quick-start.md): one machine from the BIOS to a checked copy.
-
-- **Set up**: [machine-setup](docs/machine-setup.md) (BIOS, IOMMU, memory windows), [driver 580](docs/volta-dmabuf.md)
-  (Tesla V100, Pascal, Maxwell), [driver 615](docs/dmabuf-615.md) (Turing and newer),
-  [other drivers](docs/dmabuf-drivers.md), [every boot](docs/boot-install.md), [the NCCL fork](docs/nccl.md).
+- **Every detail of a step**: [machine setup](docs/machine-setup.md), [driver 580](docs/volta-dmabuf.md) (Tesla V100,
+  Pascal, Maxwell), [driver 615](docs/dmabuf-615.md) (Turing and newer), [other drivers](docs/dmabuf-drivers.md),
+  [every boot](docs/boot-install.md), [the NCCL fork](docs/nccl.md).
 - **Look up**: [troubleshooting](docs/troubleshooting.md), [compatibility](docs/compatibility.md),
   [NCCL settings](docs/nccl-reference.md), [how it works](docs/how-it-works.md).
 - **Evidence**: [every measurement](docs/results/README.md), [what changed when](CHANGELOG.md), the files in
   [tools](tools/README.md) and [scripts](scripts/README.md).
+
+## How it works, in short
+
+DRMShare is one opt-in option in `nvidia-drm`, the part of NVIDIA's Linux driver that ships as source. With it, Vulkan
+on one card can import the other card's video memory as a dma-buf. The change adds 110 to 144 lines to three files. It
+runs on NVIDIA's own drivers 580, 595 and 615, with no patched driver and no patched `libcuda`.
+
+- **Vulkan programs** use it directly, such as llama.cpp's Vulkan backend with a small change.
+- **CUDA programs that talk through NCCL** use it through an NCCL fork, a drop-in `libnccl.so.2`: llama.cpp's CUDA
+  backend, PyTorch DDP and vLLM, unchanged.
 
 ## Problems and reports
 

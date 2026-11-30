@@ -6,6 +6,9 @@ Maxwell card, beside a card of another generation. CUDA refuses peer access betw
 `nvidia-smi topo -p2p` says `NS`. The P2P guide's patched driver cannot run these cards either. DRMShare's option in
 `nvidia-drm` lets each card copy straight into the other's memory instead. It touches no NVIDIA binary.
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of the driver 580 steps.
+
 Vulkan programs use it directly. CUDA programs use it through the [NCCL fork](nccl.md). This is memory sharing, not
 CUDA P2P: [how-it-works.md](how-it-works.md#what-this-is-and-what-it-is-not) explains the difference.
 

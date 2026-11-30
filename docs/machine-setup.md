@@ -6,6 +6,9 @@ the same as the P2P guide's procedure steps 1, 4, 4b and 16a. Then go on with yo
 [volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card on driver 580, or
 [dmabuf-615.md](dmabuf-615.md) for Turing and newer on 615.
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of the machine setup.
+
 The commands on these pages run from this repository, cloned to `~/drmshare`:
 
 ```bash

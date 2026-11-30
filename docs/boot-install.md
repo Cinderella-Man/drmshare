@@ -5,6 +5,9 @@ Loaded by hand ([volta-dmabuf.md V3](volta-dmabuf.md#v3-load-it-until-the-next-r
 stopped, and a reboot brings the stock module back. [`scripts/drmshare-boot`](../scripts/drmshare-boot) installs it
 instead. Every boot then loads it with `peer_vidmem_dmabuf=1`, and it stays in step with kernel and driver updates.
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of the boot install.
+
 - It replaces none of the driver's own files. The stock `nvidia-drm` stays where it is.
 - The machine goes back to the stock module by itself whenever DRMShare's module would not fit.
 - The same command serves NVIDIA's closed driver 580 (Tesla V100, Pascal, Maxwell) and Ubuntu's open 595 and 615

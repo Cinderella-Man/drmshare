@@ -6,6 +6,9 @@ cards; it is also the P2P guide's driver. DRMShare's option in `nvidia-drm` lets
 card's video memory through a Linux dma-buf, and each card copies straight into the other's memory. The module is
 built from Ubuntu's own copy of the driver source. No patched driver and no patched `libcuda` are involved.
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of the driver 615 steps.
+
 It suits two cards of different generations that CUDA refuses to pair, such as an RTX 2060 + RTX 3060, the pair these
 examples come from. Vulkan programs use it directly; NCCL programs (llama.cpp's CUDA backend, PyTorch DDP, vLLM) use
 it through the [NCCL fork](nccl.md). This is memory sharing, not CUDA P2P: CUDA itself still sees no peer access

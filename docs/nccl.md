@@ -3,6 +3,9 @@
 NVIDIA's NCCL moves data between GPUs for CUDA programs. Between two cards that CUDA refuses to pair, such as a Tesla
 V100 and an RTX 3090, NCCL has no direct route and goes through host RAM.
 
+The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
+detail of the NCCL fork.
+
 This page sets up **a fork of NCCL 2.32.7 with one more transport**. The transport moves NCCL's data card to card
 through DRMShare's shared memory, with the cards' copy engines driven through Vulkan. CUDA itself still sees no peer
 access. The fork is a drop-in `libnccl.so.2`, so programs need no change.
