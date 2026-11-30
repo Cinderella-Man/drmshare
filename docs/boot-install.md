@@ -243,10 +243,21 @@ BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver 
 8. **Programs that use DRMShare** need the cards' render nodes: the `render` group for the user, `SupplementaryGroups=render`
    for a systemd service ([nccl.md, What you need](nccl.md#what-you-need)).
 
-**A new kernel** boots Ubuntu's stock modules (no P2P, no DRMShare; the programs still run) until the build is redone
-for it: on the new kernel, `sudo env KVER=<the old kernel> contrib/p2p-fallback.sh --yes`, then
-`make clean && make modules -j"$(nproc)"` (DRMShare's change stays in the tree), the `SHA256SUMS` line, `p2p-install.sh
---yes` and a reboot. **Back to stock**: `sudo contrib/p2p-fallback.sh --yes`, `sudo rm /etc/modprobe.d/drmshare.conf`,
+**A new kernel** boots Ubuntu's stock modules (no P2P, no DRMShare; the programs still run, and the stock `nvidia-drm`
+logs `unknown parameter 'peer_vidmem_dmabuf' ignored`) until the build is redone for it, on the new kernel:
+
+```bash
+cd ~/geforce-dynbar1-p2p
+sudo env KVER=<the old kernel> contrib/p2p-fallback.sh --yes
+make clean && make modules -j"$(nproc)" && (cd kernel-open && sha256sum nvidia*.ko > SHA256SUMS)   # DRMShare's change stays in the tree
+sudo contrib/p2p-install.sh --yes && sudo reboot
+```
+
+To build for a kernel that is installed but not running (back to an older one, say), add `KERNEL_UNAME=<that kernel>`
+to `make modules` and `KVER=<that kernel>` to `p2p-install.sh` (`sudo env KVER=... contrib/p2p-install.sh --yes`), then
+reboot into it. Both were run on 2026-11-30 on the machine below, with its second installed kernel standing in for a new
+one: the stock driver on it as said, the build back after the rebuild and a reboot, and the same back to the first
+kernel by name; every boot `SETUP OK`. **Back to stock**: `sudo contrib/p2p-fallback.sh --yes`, `sudo rm /etc/modprobe.d/drmshare.conf`,
 reboot.
 
 Tested on 2026-11-30 on three RTX 3090s on an AMD X570 (two on CPU lanes, one behind the chipset), Ubuntu 26.04.1,
@@ -256,7 +267,7 @@ the integrity test `ALL PASS` on all three pairs; then the install and one reboo
 cards before the driver loaded, the build loaded once from `updates/p2p` with `peer_vidmem_dmabuf` `Y`, `p2p-check.sh`
 `SETUP OK`, `topo -p2p r` `OK` on every pair, 0 Xid. A program then used both: CUDA P2P stores between the cards and the
 NCCL fork's DRMShare buffers (`nvidia_drm` exports, 16 MiB each). Not run there: DRMShare's copy test after that boot (the
-program's transfers stood in for it), a second reboot, a kernel update.
+program's transfers stood in for it), a kernel update through apt (a second installed kernel stood in for it, above).
 
 ## Files
 
