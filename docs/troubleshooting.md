@@ -321,3 +321,25 @@ version for it ([dmabuf-drivers.md](dmabuf-drivers.md)).
 **`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u drmshare-guard` says `nvidia-drm is already
 loaded (from the initramfs?)`, the initramfs carries the NVIDIA driver again (a dracut setting removed). Leave it out
 as in [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) and reboot.
+
+## NCCL: every pair goes through host memory, only in a service
+
+**Symptom:** the NCCL fork with `NCCL_DRMSHARE_TRANSPORT=1` takes DRMShare when you run a program yourself, but the same
+program started as a systemd service (or in a container) is as slow as host memory, and says nothing: services often
+leave `NCCL_DEBUG` unset, and the fork's warning is a WARN line. Seen on three RTX 3090s, 2026-11-30: a model server
+running as its own user held none of `nvidia_drm`'s buffers.
+
+**Cause:** NVIDIA's Vulkan, which the fork uses for the memory sharing, offers dma-bufs only to a process that can open
+the card's render node, `/dev/dri/renderD*` (group `render`, mode 0660). A desktop login gets access to the cards of its
+seat; a service user gets none of that.
+
+**Fix:** `SupplementaryGroups=render` in the service's unit (or the user in the `render` group, or the render nodes
+passed into the container), then restart it. Check while it runs:
+
+```bash
+sudo awk 'NR > 3 && /^[0-9]/ {print $1, $5}' /sys/kernel/debug/dma_buf/bufinfo | sort | uniq -c
+```
+
+The fork's buffers are exported by `nvidia_drm`, 16 MiB each (`16777216`), one per pair and direction. From release
+`v2.32.7-drmshare.2` the fork also writes the first pair without DRMShare to standard error, once, when `NCCL_DEBUG` is
+off ([nccl.md, Check that it is used](nccl.md#4-check-that-it-is-used)).

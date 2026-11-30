@@ -77,6 +77,13 @@ was not measured in this layout; on the same two cards with CPU lanes it was 0.5
   ([volta-dmabuf.md](volta-dmabuf.md) for a V100, Pascal or Maxwell card, [dmabuf-615.md](dmabuf-615.md) for Turing and newer),
   by hand or at every boot ([boot-install.md](boot-install.md)).
   Check: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints `Y`.
+- **The cards' render nodes, for every program that uses the fork** (`/dev/dri/renderD*`, group `render`, mode 0660):
+  NVIDIA's Vulkan offers dma-bufs only to a process that can open them. Add the user to the group (`sudo usermod -aG
+  render $USER`, then log in again); a systemd service gets `SupplementaryGroups=render` in its unit (a service user is
+  in no such group, and a desktop login's own access to the cards does not reach it); a container needs the render
+  nodes passed in. Without them every pair goes through host memory, with right results: the fork says why in a
+  warning (shown with `NCCL_DEBUG` set) and, from `v2.32.7-drmshare.2`, once on standard error when `NCCL_DEBUG` is off.
+  Seen on a three-card rig: a service ran through host memory with no word until it got the group.
 - **Vulkan on both cards**: the Vulkan loader and NVIDIA's Vulkan driver (`vulkaninfo --summary` lists both GPUs). The
   fork's library needs the loader (`libvulkan1`) even with the transport off; building it needs the headers too:
   `sudo apt install libvulkan-dev`.
@@ -228,6 +235,19 @@ the small lane's lines say `via SHM/direct`. A pair that failed the check has a 
 its large-lane connections say `via SHM/direct` too. No `via DRM` at all: check `NCCL_DRMSHARE_TRANSPORT` and that
 DRMShare's module is loaded (the warnings say which).
 
+**A program that must keep `NCCL_DEBUG` unset** (one whose standard output is its own protocol, where NCCL's lines would
+land): from `v2.32.7-drmshare.2` the fork writes the first pair that does not get DRMShare to standard error, once,
+`NCCL DRMShare: ... (the first pair without DRMShare in this process; NCCL_DEBUG=WARN shows each)`; no such line means
+every pair it checked got DRMShare. While the program runs, the kernel lists DRMShare's buffers:
+
+```bash
+sudo awk 'NR > 3 && /^[0-9]/ {print $1, $5}' /sys/kernel/debug/dma_buf/bufinfo | sort | uniq -c
+```
+
+The fork's large-lane buffers are exported by `nvidia_drm`, 16 MiB each (`16777216`), one per pair and direction (six for
+three cards); a desktop's own screen buffers are listed there too. (Mount debugfs first if the file is missing:
+`sudo mount -t debugfs none /sys/kernel/debug`.)
+
 ## 5. Check that the results are right
 
 The transport has to get PCIe's ordering right: a copy engine reports "done" when its writes have left, and on a link
@@ -350,10 +370,9 @@ volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 
 
 ### What it needs, beyond the one-process setup
 
-- **Every process's user can open its GPU's DRM render node** (`/dev/dri/renderD*`): NVIDIA's Vulkan offers dma-bufs
-  only then. Add the user to the `render` group (`sudo usermod -aG render $USER`, then log in again). Without it the
-  fork warns "its Vulkan device offers no VK_EXT_external_memory_dma_buf ..." and that GPU's pairs go through host
-  memory, with right results.
+- **Every process's user can open its GPU's DRM render node** (`/dev/dri/renderD*`), as for one process
+  ([What you need](#what-you-need)). Without it the fork warns "its Vulkan device offers no
+  VK_EXT_external_memory_dma_buf ..." and that GPU's pairs go through host memory, with right results.
 - **The same `NCCL_DRMSHARE_*` settings in every process**, as for NCCL's own settings (`torchrun`, vLLM and `mpirun`
   pass the environment on). If they differ, the fork keeps NCCL's buffer sizes and transports and says so.
 - **The NCCL build**: PyTorch and vLLM call more collectives than llama.cpp; build without `ONLY_FUNCS`, or add at least
@@ -511,7 +530,10 @@ The three files come from DRMShare's pinned 615 tree, as in [dmabuf-615.md D1](d
 even the same `srcversion`), built against the patched modules (every symbol it takes from them carries their CRC).
 
 Then, with the patched driver loaded and no program on the cards (the display manager stopped), swap its `nvidia-drm`
-for this one: `sudo rmmod nvidia_drm && sudo insmod nvidia-drm.ko modeset=1 fbdev=1 peer_vidmem_dmabuf=1`.
+for this one: `sudo rmmod nvidia_drm && sudo insmod nvidia-drm.ko modeset=1 fbdev=1 peer_vidmem_dmabuf=1`. That lasts
+until the next boot; for both at every boot, the patched driver built with DRMShare's change and installed by its own
+boot install: [boot-install.md](boot-install.md#with-the-p2p-guides-patched-driver-one-build-one-install) (tested over a
+reboot on these three cards, 2026-11-30).
 `nvidia-smi topo -p2p r` must still say `OK` and `/sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` `Y`; run
 DRMShare's copy test ([dmabuf-615.md](dmabuf-615.md)) before NCCL. `nvidia.ko` and `nvidia-modeset.ko` stay the
 patched build's.

@@ -47,7 +47,9 @@ stops on it ([troubleshooting](docs/troubleshooting.md#a-tesla-v100-in-a-chipset
 and two cards behind the same AMD chipset cannot share memory at all: nothing arrives and nothing says so
 ([troubleshooting](docs/troubleshooting.md#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
 The changed module is loaded by hand (gone after a reboot) or installed for every boot by `scripts/drmshare-boot`, which
-also rebuilds it after kernel and driver updates ([docs/boot-install.md](docs/boot-install.md)).
+also rebuilds it after kernel and driver updates ([docs/boot-install.md](docs/boot-install.md)); with the P2P guide's
+patched driver, DRMShare's change goes into that build and its own boot install places it
+([boot-install.md](docs/boot-install.md#with-the-p2p-guides-patched-driver-one-build-one-install)).
 
 **Problems and field reports** about DRMShare, the NCCL fork (its repository has no issue tracker) or llama.cpp-drmshare:
 [issues here](https://github.com/Cinderella-Man/drmshare/issues). About CUDA P2P (the patched driver, the patched copy

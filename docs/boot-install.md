@@ -81,10 +81,10 @@ out of the initramfs (below), because a driver loaded from the initramfs comes b
 - **Secure Boot off** ([BIOS](../README.md#bios)). With Secure Boot on, the tool signs the module with Ubuntu's MOK
   (the key DKMS uses, `/var/lib/shim-signed/mok/`) and refuses if none is enrolled, printing how to enroll one; that
   path was not tested.
-- **Not together with the P2P guide's boot install** (`p2p-install.sh`): the tool refuses when the guide's patched
-  modules own the driver for the kernel, as the guide's own install refuses a later override of its modules. DRMShare
-  with the patched driver was tested only loaded by hand, never as two boot installs
-  ([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)).
+- **Not with the P2P guide's patched driver**: the tool refuses when the guide's patched modules own the driver for the
+  kernel, as the guide's own boot install (`p2p-install.sh`) refuses a later override of its modules. For both at every
+  boot, put DRMShare's change into the patched build instead and let that one install place all five modules:
+  [with the P2P guide's patched driver](#with-the-p2p-guides-patched-driver-one-build-one-install), below.
 
 ## Install
 
@@ -148,6 +148,116 @@ Expected: `Y`, with the display manager running as usual.
   `nvidia-drm`; `drmshare-boot` is gone, so check with `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf`
   (`No such file or directory`) or `modinfo -n nvidia-drm` (the stock path, `updates/dkms/...` on a DKMS install).
 
+## With the P2P guide's patched driver: one build, one install
+
+For real CUDA P2P beside DRMShare at every boot: the NCCL fork then uses both
+([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)). The
+[P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus)'s patched driver for GeForce RTX 30
+cards ([geforce-dynbar1-p2p](https://github.com/Cinderella-Man/geforce-dynbar1-p2p)) changes `nvidia.ko` and leaves
+`nvidia-drm` as NVIDIA wrote it, so DRMShare's change goes into that build, and the patched driver's own boot install
+(`contrib/p2p-install.sh`) puts all five modules in place. `drmshare-boot` is not used: it and that install both
+override `nvidia-drm` for the kernel, and each refuses the other. Every step is here; the P2P guide explains them at
+length (its procedure, steps 1-16).
+
+What it takes: GeForce RTX 30 cards (GA102: RTX 3080, 3080 Ti, 3090, 3090 Ti; other chips are opt-in in the patched
+driver), Ubuntu 26.04 with NVIDIA's open driver 615.71.09 (`nvidia-driver-615-open`), **Above 4G Decoding** on in the
+BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver out of the initramfs ([above](#before-you-start)).
+
+1. **Hold the driver**: the patched modules work only with 615.71.09's user space, and an upgrade would leave them
+   behind (`nvidia-smi`: "Driver/library version mismatch").
+
+   ```bash
+   dpkg -l | awk '/^ii/ && $2 ~ /615/ {print $2}' | xargs sudo apt-mark hold
+   ```
+
+2. **IOMMU in passthrough**: add `iommu=pt` (Intel: `intel_iommu=on iommu=pt`) to `GRUB_CMDLINE_LINUX_DEFAULT` in
+   `/etc/default/grub`, then `sudo update-grub`.
+3. **BAR1 at least each card's memory, at every boot.** `sudo lspci -vv -d 10de: | grep 'Region 1'`: a card at
+   `[size=256M]` gets its window from [geforce-bar1-resize](https://github.com/Cinderella-Man/geforce-bar1-resize)
+   (`--vram`: the card's memory, `24G` for an RTX 3090):
+
+   ```bash
+   git clone https://github.com/Cinderella-Man/geforce-bar1-resize.git ~/geforce-bar1-resize && cd ~/geforce-bar1-resize
+   git checkout 5033f430c9d0a9728e24386eb310d51e1f1ee8fd
+   sudo scripts/geforce-bar1-resize check --vram 24G <card address>      # per card: six "ok" lines and a PLAN line
+   sudo ./install.sh --layout off --enable --yes
+   sudo sed -i 's/^DRIVER_OPTION=auto$/DRIVER_OPTION=on/' /etc/geforce-bar1-resize.conf
+   sudo geforce-bar1-resize driver-option --write
+   ```
+
+   The last line writes `RMForceStaticBar1=0` for every card into `/etc/modprobe.d/zz-geforce-bar1-resize.conf`, which
+   the patched driver needs. If the BIOS already gives every card its full window, write that file by hand instead:
+
+   ```bash
+   LINE=$(for g in $(lspci -D -d 10de::0300 | awk '{print $1}'); do printf 'pci=%s;RMForceStaticBar1=0;' "$g"; done)
+   echo "options nvidia NVreg_RegistryDwordsPerDevice=\"$LINE\"" | sudo tee /etc/modprobe.d/zz-geforce-bar1-resize.conf
+   ```
+
+   If the cards already have the large window in this boot (resized by hand earlier), `check` prints `PLAN none: BAR1
+   already 32768 MiB, skip`: that is about this boot only; the installed service still enlarges them at the next one.
+   Reboot once, then check that `cat /proc/cmdline` has `iommu=pt` and every `Region 1` is at least the card's memory.
+4. **The patched driver with DRMShare's change**, built (`~/drmshare` is a checkout of this repository):
+
+   ```bash
+   sudo apt install pahole build-essential linux-headers-$(uname -r)
+   git clone https://github.com/Cinderella-Man/geforce-dynbar1-p2p.git ~/geforce-dynbar1-p2p && cd ~/geforce-dynbar1-p2p
+   git checkout 13533a2e3beb2bfed640f3552d5072f81fe37319
+   patch -p1 < ~/drmshare/scripts/boot/peer-vidmem-dmabuf-615.diff     # -p1 at the root of a driver tree
+   make modules -j"$(nproc)" && (cd kernel-open && sha256sum nvidia*.ko > SHA256SUMS)
+   modinfo -p kernel-open/nvidia-drm.ko | grep peer_vidmem_dmabuf      # it must print the option
+   printf 'GPUS="%s"\nOUT="%s"\n' "$(lspci -D -d 10de::0300 | awk '{print $1}' | xargs)" "$PWD/kernel-open" >> contrib/config.sh
+   echo 'options nvidia-drm peer_vidmem_dmabuf=1' | sudo tee /etc/modprobe.d/drmshare.conf
+   ```
+
+   (The diff's header says `patch -p2`: that is for the driver source in `/usr/src`, as `drmshare-boot` uses it.)
+5. **Load it once by hand and check the data**, before installing anything. Ubuntu's udev rules and
+   `nvidia-persistenced` load the stock driver back while it is swapped, so turn them off for the swap, and stop the
+   desktop:
+
+   ```bash
+   sudo cp /usr/lib/udev/rules.d/71-nvidia.rules /etc/udev/rules.d/71-nvidia.rules
+   sudo sed -i '/^ACTION=="remove".*modprobe -r/ s/^/# /' /etc/udev/rules.d/71-nvidia.rules && sudo udevadm control --reload-rules
+   sudo systemctl stop nvidia-persistenced && sudo systemctl mask nvidia-persistenced
+   sudo systemctl stop display-manager
+   sudo env P2P_ENABLE=1 contrib/p2p-load.sh --yes
+   sudo contrib/p2p-check.sh --integrity     # 4-11 minutes per pair of cards; the last line must be ALL PASS
+   ```
+
+   Then put udev and `nvidia-persistenced` back (they are needed only while a driver is swapped by hand):
+
+   ```bash
+   sudo rm /etc/udev/rules.d/71-nvidia.rules && sudo udevadm control --reload-rules && sudo systemctl unmask nvidia-persistenced
+   ```
+
+6. **Install it for every boot**, dry run first (it refuses while the initramfs carries an NVIDIA module, and warns
+   when 615 packages are not held), and reboot:
+
+   ```bash
+   sudo contrib/p2p-install.sh --dry-run
+   sudo contrib/p2p-install.sh --yes && sudo reboot
+   ```
+
+7. **After the reboot**: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints `Y`;
+   `sudo contrib/p2p-check.sh` exits 0 with `SETUP OK`; `nvidia-smi topo -p2p r` says `OK` between the cards; then
+   DRMShare's copy test ([dmabuf-615.md D3](dmabuf-615.md)).
+8. **Programs that use DRMShare** need the cards' render nodes: the `render` group for the user, `SupplementaryGroups=render`
+   for a systemd service ([nccl.md, What you need](nccl.md#what-you-need)).
+
+**A new kernel** boots Ubuntu's stock modules (no P2P, no DRMShare; the programs still run) until the build is redone
+for it: on the new kernel, `sudo env KVER=<the old kernel> contrib/p2p-fallback.sh --yes`, then
+`make clean && make modules -j"$(nproc)"` (DRMShare's change stays in the tree), the `SHA256SUMS` line, `p2p-install.sh
+--yes` and a reboot. **Back to stock**: `sudo contrib/p2p-fallback.sh --yes`, `sudo rm /etc/modprobe.d/drmshare.conf`,
+reboot.
+
+Tested on 2026-11-30 on three RTX 3090s on an AMD X570 (two on CPU lanes, one behind the chipset), Ubuntu 26.04.1,
+kernel 7.0.0-44: the patched driver at `85929ec` (the driver code of `13533a2`) with this change, loaded by hand with the
+boot's options in a boot whose windows and IOMMU groups had been set by hand (step 3's reboot was not needed there),
+the integrity test `ALL PASS` on all three pairs; then the install and one reboot: geforce-bar1-resize enlarged the three
+cards before the driver loaded, the build loaded once from `updates/p2p` with `peer_vidmem_dmabuf` `Y`, `p2p-check.sh`
+`SETUP OK`, `topo -p2p r` `OK` on every pair, 0 Xid. A program then used both: CUDA P2P stores between the cards and the
+NCCL fork's DRMShare buffers (`nvidia_drm` exports, 16 MiB each). Not run there: DRMShare's copy test after that boot (the
+program's transfers stood in for it), a second reboot, a kernel update.
+
 ## Files
 
 | Path | What |
@@ -185,4 +295,5 @@ scratch copy of the module tree on Ubuntu's prebuilt 595.
 - A real kernel update and a real driver update through apt (the hooks ran by hand, without anything to rebuild).
 - Ubuntu's prebuilt modules (`linux-modules-nvidia-*`) on a machine: built and checked against them on 595, not booted.
 - `drmshare=off` from GRUB, Secure Boot with a MOK, NVIDIA's `.run` installers (no packages, so no hooks: the boot check
-  still catches a mismatch), and together with the P2P guide's boot install.
+  still catches a mismatch). Beside the P2P guide's boot install the tool is not used at all
+  ([one build](#with-the-p2p-guides-patched-driver-one-build-one-install)).
