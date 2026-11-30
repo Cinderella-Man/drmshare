@@ -42,7 +42,7 @@ The names differ between board makers; the test rig's MSI names are given where 
 - **IOMMU / AMD-Vi (or VT-d): on or auto.** Step 2 puts it in passthrough mode.
 - **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
   the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK).
-- **A bifurcation splitter** (several cards in one x16 slot, as in [three-generations.md](three-generations.md)): set
+- **A bifurcation splitter** (several cards in one x16 slot, as in [three-generations.md](results/three-generations.md)): set
   that slot's lane split first (MSI: *PCI_E1 Lanes Configuration*, for example x4x4x4x4) and its speed (MSI: *PCI_E1
   Gen Switch*, Gen3 for a Gen 3 splitter); with the defaults the board finds no card behind it.
 

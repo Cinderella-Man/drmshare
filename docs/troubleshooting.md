@@ -83,6 +83,33 @@ an outside report on an Intel Z390 with three RTX A2000s (CUDA P2P on the stock 
 two cards on the chipset's root ports, while `nvidia-smi topo -p2p r` said `OK` and every pair with the CPU-port card
 was byte-exact ([the P2P guide's issue #5](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/5)).
 
+## On a board that does not carry peer traffic
+
+The change removes NVIDIA's software refusals, not the hardware's: the data still travels from one card to the other
+over PCIe, and the board has to route it. Tested on the P106-090 mining board from
+[pascal-and-volta.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md#the-test-on-a-mining-box-the-driver-said-yes-the-hardware-said-no): Celeron
+3865U (Intel Sunrise Point-LP chipset), nine P106-090 behind two ASMedia ASM1184e switches, IOMMU translated, the same
+driver 580.178.04, with `nvidia-drm` built from [V2](volta-dmabuf.md#v2-build-nvidia-drm-with-the-option)'s steps. Writes only
+(`NO_READ=1`), 64 MiB, both directions:
+
+| Path between the two cards | Import | Words that arrived |
+|---|---|---|
+| Same ASM1184e switch | works | **0 of 16,777,216** |
+| Two different switches | works | **0 of 16,777,216** |
+| Chipset root port and a card behind a switch | works | **0 of 16,777,216** |
+
+The software side works on Pascal too: the stock module refused the import, the changed one accepted it. Then the copy
+engine "finished" (0.21 GB/s) and nothing arrived, on every path, with nothing in the kernel log: no IOMMU fault, no
+PCIe error, no GPU error. So run [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks every
+word, on every new board before trusting it. What is known per board: [boards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md).
+
+**Two cards behind one AMD chipset** fail the same silent way on the test rig's B550 board: the chipset's ports answer a
+request from one of its slots to another with Unsupported Request, so every word of the copy is lost, while each of the
+two cards shares memory with a card in the CPU slot without a single wrong word. With the IOMMU translating, the traffic
+goes to the CPU and back down instead and jams the chipset. Details and the error registers that show it:
+[troubleshooting](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives). At most one
+card behind such a chipset; more cards need CPU lanes.
+
 ## The machine resets: `data fabric sync flood`
 
 Seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with DRMShare's `nvidia-drm`, 2026-11-29),
