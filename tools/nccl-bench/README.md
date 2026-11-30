@@ -20,7 +20,7 @@ too.
 ## Setup
 
 Two NCCL builds side by side, under one directory (`NCCL_BUILDS`, default `~/nccl-builds`): `stock`, NVIDIA's NCCL
-2.32.6, and `fork`, this repository's `tools/nccl-drmshare`. Every collective (PyTorch and vLLM call more than
+of the same version (2.32.7), and `fork`, this repository's `tools/nccl-drmshare`. Every collective (PyTorch and vLLM call more than
 llama.cpp), your cards' compute capabilities in `NVCC_GENCODE` (as in [docs/nccl.md step 1](../../docs/nccl.md#1-get-the-nccl-fork-download-it-or-build-it)):
 
 ```bash
@@ -28,7 +28,7 @@ export NCCL_BUILDS=~/nccl-builds
 GEN="-gencode=arch=compute_70,code=sm_70 -gencode=arch=compute_86,code=sm_86"
 git submodule update --init --depth 1 tools/nccl-drmshare
 make -C tools/nccl-drmshare -j8 src.build BUILDDIR=$NCCL_BUILDS/fork NVCC_GENCODE="$GEN"
-git clone --depth 1 --branch v2.32.6-1 https://github.com/NVIDIA/nccl.git ~/nccl-stock
+git clone --depth 1 --branch v2.32.7-1 https://github.com/NVIDIA/nccl.git ~/nccl-stock
 make -C ~/nccl-stock -j8 src.build BUILDDIR=$NCCL_BUILDS/stock NVCC_GENCODE="$GEN"
 nvcc -O2 -std=c++17 -arch=native -I$NCCL_BUILDS/fork/include tools/nccl-bench/ncclmp.cu -o tools/nccl-bench/ncclmp \
   -L$NCCL_BUILDS/fork/lib -lnccl

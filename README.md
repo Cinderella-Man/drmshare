@@ -259,7 +259,7 @@ The code lives in three forks, pinned here as submodules:
 `580-peer-vidmem-dmabuf` and `615-peer-vidmem-dmabuf` (the `nvidia-drm` option `peer_vidmem_dmabuf`), and
 [Cinderella-Man/llama.cpp-drmshare](https://github.com/Cinderella-Man/llama.cpp-drmshare), branch `vk-allreduce-shared-vram` (llama.cpp
 with `GGML_VK_ALLREDUCE_P2P=1`), and [Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
-branch `2.32.6-drmshare` (NCCL 2.32.6 with the transport of [docs/nccl.md](docs/nccl.md)). Code, option and log names still say P2P after the hardware path; the text says memory
+branch `2.32.7-drmshare` (NCCL 2.32.7 with the transport of [docs/nccl.md](docs/nccl.md)). Code, option and log names still say P2P after the hardware path; the text says memory
 sharing.
 
 These pages started in the P2P guide and moved here on 2026-11-25, with their history.

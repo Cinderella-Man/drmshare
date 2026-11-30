@@ -10,7 +10,7 @@
 # Needs docker and git; the checkout must be clean (the build uses its HEAD commit, through git archive).
 # Writes <output dir>/<name>/ and <name>.tar.xz per build, build-<flavour>.log, and SHA256SUMS over the archives.
 # Environment: JOBS (parallel compiles, default 16), MEM (the container's memory limit, default 32g: each nvcc
-# compiling for 8-9 GPU targets takes up to a few GB), BRANCH (the name in the library, default 2.32.6-drmshare),
+# compiling for 8-9 GPU targets takes up to a few GB), BRANCH (the name in the library, default 2.32.7-drmshare),
 # WORK (the build tree, default <output dir>/.work-<flavour>, removed after a good build unless KEEP_WORK=1).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +20,7 @@ out=$(cd "$2" && pwd)
 shift 2
 flavours=("$@")
 [ ${#flavours[@]} -gt 0 ] || flavours=(cuda12 cuda13)
-export JOBS=${JOBS:-16} BRANCH=${BRANCH:-2.32.6-drmshare}
+export JOBS=${JOBS:-16} BRANCH=${BRANCH:-2.32.7-drmshare}
 MEM=${MEM:-32g}
 
 # NVIDIA's images, pinned by digest (docker inspect --format '{{index .RepoDigests 0}}' nvidia/cuda:<tag>)

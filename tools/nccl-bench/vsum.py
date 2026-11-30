@@ -24,7 +24,7 @@ def rng(v):
     return f'{lo:,.0f}' if abs(hi - lo) < 0.5 else f'{lo:,.0f}-{hi:,.0f}'
 for gpus, libs in sorted(data.items()):
     print(f'\n### GPUs {",".join(gpus)}\n')
-    print("| workload | vLLM's NCCL | stock 2.32.6 | fork | fork vs stock |")
+    print("| workload | vLLM's NCCL | stock NCCL | fork | fork vs stock |")
     print('|---|---|---|---|---|')
     for w, (key, label) in metric.items():
         cells, mids = [], {}
