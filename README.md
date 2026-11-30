@@ -1,7 +1,5 @@
 # DRMShare: share video memory between NVIDIA GPUs of different generations
 
-*DRM as in Linux's Direct Rendering Manager, the kernel's graphics subsystem it is built on. Formerly Hidden GEM.*
-
 DRMShare lets one NVIDIA GPU copy straight into another GPU's memory over PCIe. CUDA refuses that between cards of
 different generations, so their data goes through host RAM. DRMShare works between a Tesla V100 and an RTX 3090, and
 among five generations in one machine: Maxwell, Pascal, Volta, Turing and Ampere.
