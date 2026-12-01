@@ -1,16 +1,22 @@
 # Set up VRAMShare, step by step
 
-From the BIOS to llama.cpp, PyTorch or vLLM running across your cards, on Ubuntu 26.04. This one page covers every
-card VRAMShare runs on, from Maxwell to Ampere: where a step differs by card, it says so. Each step links to a page with
-every detail, for when your machine differs.
+- **What you get:** llama.cpp, PyTorch or vLLM running one model across cards that CUDA will not connect, with the
+  data going card to card instead of through [system RAM](glossary.md#the-detour-through-system-ram).
+- **Who it is for:** two or more NVIDIA cards on Ubuntu 26.04, from a GTX 750 Ti (Maxwell) to an RTX 3090 (Ampere).
+  Step 1 tells you in a minute whether your cards need this page or [CUDA P2P](glossary.md#p2p-peer-to-peer-peer-access)
+  instead.
+- **What you need first:** at least one card in a [slot wired to the CPU](glossary.md#cpu-slot-cpu-lanes-chipset-slot)
+  (two cards behind the same chipset cannot share), and a console or SSH (step 7 stops the desktop until the next
+  reboot).
 
-You need:
-
-- **Two or more NVIDIA cards, at least one of them in a slot wired to the CPU.** Two cards behind the same chipset
-  cannot share.
-- **A console or SSH.** Step 7 stops the desktop until the next reboot.
+This one page goes from the BIOS to your program running. Where a step differs by card, it says so. Each step ends
+with a check, and links to a page with every detail for when your machine differs. Steps 2 to 8 make the cards share
+memory, step 9 makes your program use it, and step 10 keeps it after a reboot. A word you do not know is in
+[the glossary](glossary.md).
 
 ## 1. Check your machine
+
+Get this repository, then ask your machine:
 
 ```bash
 git clone https://github.com/Cinderella-Man/vramshare.git ~/vramshare
@@ -20,7 +26,8 @@ git clone https://github.com/Cinderella-Man/vramshare.git ~/vramshare
 python3 ~/vramshare/tools/which-setup.py
 ```
 
-It looks at each card and slot and names the setup for each pair of cards. It changes nothing.
+This tells you which setup fits your cards before you change anything. It looks at each card and slot and names the
+setup for each pair of cards. It changes nothing.
 
 - **It names CUDA P2P for every pair** (two RTX 3090s, say): follow
   [the P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus) instead. CUDA P2P works for every
@@ -32,6 +39,8 @@ It looks at each card and slot and names the setup for each pair of cards. It ch
 
 ## 2. Set the BIOS
 
+Four settings let the cards show their memory to each other and let you load the module of step 6:
+
 - **Above 4G Decoding: on.** Without it, nothing larger than 256 MB can be shared.
 - **Resizable BAR: on**, if the BIOS has it.
 - **IOMMU** (AMD-Vi or VT-d): on or auto.
@@ -40,6 +49,9 @@ It looks at each card and slot and names the setup for each pair of cards. It ch
 Board makers name these differently. [machine-setup.md](machine-setup.md#1-bios) lists the names.
 
 ## 3. Put the IOMMU in passthrough mode
+
+The [IOMMU](glossary.md#iommu-passthrough-iommupt) decides which device may touch which memory. One kernel option
+lets one card's copies into the other. Every VRAMShare test ran with it.
 
 AMD:
 
@@ -63,7 +75,8 @@ Check: `cat /proc/cmdline` contains `iommu=pt`.
 
 ## 4. Check each card's memory window
 
-A card shares only what fits its memory window (BAR1):
+A card shares only what fits its [memory window](glossary.md#bar1-the-memory-window) (BAR1). This shows how large
+each card's window is:
 
 ```bash
 for d in $(lspci -D -d 10de::0300 | awk '{print $1}') $(lspci -D -d 10de::0302 | awk '{print $1}'); do echo "$d $(sudo lspci -vv -s $d | grep -oE 'Region 1:.*|BAR 1: current size.*' | tr '\n' ' ')"; done
@@ -77,7 +90,7 @@ for d in $(lspci -D -d 10de::0300 | awk '{print $1}') $(lspci -D -d 10de::0302 |
 
 ## 5. Install the driver
 
-Your oldest card decides which driver.
+VRAMShare runs on NVIDIA's own driver, as Ubuntu packages it. Your oldest card decides which version.
 
 **A Tesla V100, a Pascal or a Maxwell card in the machine:** NVIDIA's closed driver 580. If another NVIDIA driver is
 installed, follow [volta-dmabuf.md V1](volta-dmabuf.md#v1-switch-to-nvidias-closed-580-driver) instead: it removes
@@ -112,7 +125,9 @@ Check: `cat /proc/driver/nvidia/version` shows `615.71.09`, and `/usr/src/nvidia
 <a id="6-build-drmshares-nvidia-drm"></a>
 ## 6. Build VRAMShare's nvidia-drm
 
-This copies the driver's own source and puts VRAMShare's three changed files into it. Only `nvidia-drm.ko` is used.
+This builds the one driver module that VRAMShare replaces, [`nvidia-drm`](glossary.md#kernel-module-nvidia-drm), with
+the sharing option in it. It copies the driver's own source and puts VRAMShare's three changed files into it. Only
+`nvidia-drm.ko` is used. Nothing is installed yet.
 
 Driver 580:
 
@@ -144,6 +159,8 @@ Expected: about 30 seconds of build, then a line that starts with `peer_vidmem_d
 
 ## 7. Load it until the next reboot
 
+This swaps the module in by hand, so you can test before anything is installed. A reboot undoes it.
+
 The desktop holds `nvidia-drm`, so it has to stop. The first line makes the machine reboot by itself after a kernel
 crash instead of hanging. Driver 615: `~/nv615-src` in place of `~/nv580-src`.
 
@@ -159,7 +176,8 @@ Expected: `Y`. A reboot brings the stock module and the desktop back. Step 10 ke
 
 ## 8. Copy between the two cards
 
-The test shares one card's memory with the other, copies both ways and checks every word:
+This is the proof that data really crosses between your two cards. The test shares one card's memory with the other,
+copies both ways and checks every word:
 
 ```bash
 sudo apt install -y libvulkan-dev
@@ -179,8 +197,9 @@ Expected: each run ends with `ALL OK`, and its `dma-buf in the kernel` line says
 
 ## 9. Run your program
 
-CUDA programs reach VRAMShare through an NCCL fork: a drop-in `libnccl.so.2` with one more transport. Programs need no
-change. Get it once:
+Now your programs can use it. CUDA programs (llama.cpp, PyTorch, vLLM) move data between cards through
+[NCCL](glossary.md#nccl), and they reach VRAMShare through an NCCL fork: a drop-in `libnccl.so.2` with one more
+route. Programs need no change. Get it once:
 
 ```bash
 R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.1
@@ -228,7 +247,7 @@ export NCCL_VRAMSHARE_DIRECT=1               # drivers 580 (closed) and 615; lea
 tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2048 -n 128
 ```
 
-`NCCL_VRAMSHARE_DIRECT=1` sends the small calls card to card too, by NCCL's own kernels instead of host memory:
+`NCCL_VRAMSHARE_DIRECT=1` sends the small calls card to card too, by NCCL's own kernels instead of system RAM:
 token generation as fast as with CUDA P2P ([direct mode](nccl.md#direct-mode-small-calls-card-to-card-too)).
 
 Check that it is used: with `NCCL_DEBUG=INFO` the log has `VRAMShare:` lines and connections `via VRAM`.
@@ -271,7 +290,7 @@ here: [volta-dmabuf.md V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-a
 
 ## 10. Load it at every boot
 
-Until now the module is gone after a reboot. `scripts/vramshare-boot` installs it for every boot, next to the stock
+This makes the setup permanent, and removable with one command. Until now the module is gone after a reboot. `scripts/vramshare-boot` installs it for every boot, next to the stock
 module, and rebuilds it after kernel and driver updates. It builds and checks first, and lists every file it would
 write:
 
@@ -296,5 +315,10 @@ To go back to the stock module: `sudo vramshare-boot uninstall --yes`, then rebo
 
 ## When something goes wrong
 
-[troubleshooting.md](troubleshooting.md) lists every problem seen so far, by symptom. Reports go to
-[this repository's issues](https://github.com/Cinderella-Man/vramshare/issues).
+[troubleshooting.md](troubleshooting.md) lists every problem seen so far, by what you see on the screen.
+
+## Tell us how it went
+
+Working or not, your cards and board help the next reader: every report goes into
+[the compatibility table](compatibility.md). Send the output of `python3 ~/vramshare/tools/which-setup.py` and what
+happened to [this repository's issues](https://github.com/Cinderella-Man/vramshare/issues).

@@ -1,82 +1,55 @@
-# Boot install: VRAMShare's nvidia-drm at every boot
+<a id="boot-install-vramshares-nvidia-drm-at-every-boot"></a>
+# Keep VRAMShare after a reboot: the boot install in detail
 
-Loaded by hand ([volta-dmabuf.md V3](volta-dmabuf.md#v3-load-it-until-the-next-reboot),
-[dmabuf-615.md D2](dmabuf-615.md#d2-load-it-until-the-next-reboot)), the changed `nvidia-drm` needs the display manager
-stopped, and a reboot brings the stock module back. [`scripts/vramshare-boot`](../scripts/vramshare-boot) installs it
-instead. Every boot then loads it with `peer_vidmem_dmabuf=1`, and it stays in step with kernel and driver updates.
+- **What you get:** every boot loads VRAMShare's [`nvidia-drm`](glossary.md#kernel-module-nvidia-drm) with its
+  option on, with the desktop running as usual. It is rebuilt after kernel and driver updates, and one command takes
+  it out again.
+- **Who it is for:** VRAMShare works on your cards when loaded by hand, and you want it to stay after a reboot. With
+  the P2P guide's patched driver on the same machine, use
+  [that driver's own boot install](#with-the-p2p-guides-patched-driver-one-build-one-install) instead.
+- **What you need first:** the copy test passed with the module loaded by hand, the driver's source and your kernel's
+  headers are installed, the NVIDIA driver is out of the initramfs, and Secure Boot is off. Each one is in
+  [Before you start](#before-you-start).
 
 The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
-detail of the boot install.
+detail of the boot install, the guide's [step 10](guide.md#10-load-it-at-every-boot): what to prepare, the way back,
+what happens at an update, what the tool writes and what was tested.
+
+Loaded by hand ([volta-dmabuf.md V3](volta-dmabuf.md#v3-load-it-until-the-next-reboot),
+[dmabuf-615.md D2](dmabuf-615.md#d2-load-it-until-the-next-reboot)), the changed `nvidia-drm` needs the desktop's
+display manager stopped, and a reboot brings the [stock](glossary.md#stock-driver-patched-driver) module back.
+[`scripts/vramshare-boot`](../scripts/vramshare-boot) installs it instead. Every boot then loads it with
+`peer_vidmem_dmabuf=1`, and it stays in step with kernel and driver updates.
+
+What to know before you install:
 
 - It replaces none of the driver's own files. The stock `nvidia-drm` stays where it is.
 - The machine goes back to the stock module by itself whenever VRAMShare's module would not fit.
 - The same command serves NVIDIA's closed driver 580 (Tesla V100, Pascal, Maxwell) and Ubuntu's open 595 and 615
-  (Turing and newer).
+  (Turing and newer: RTX 20, GTX 16, RTX 30 and later).
 - Tested with four reboots on the closed 580 (a Tesla V100 + RTX 3090 + RTX 2060, Ubuntu 26.04, DKMS). On Ubuntu's
   open 615 it was tested without a reboot: installed on three RTX 3090s, then the module loaded through `modprobe` as
   udev loads it at boot. Details: [Tested](#tested).
-
-With the P2P guide's patched driver, use that driver's own boot install instead:
-[one build, one install](#with-the-p2p-guides-patched-driver-one-build-one-install).
-
-## What it does
-
-- Builds `nvidia-drm` alone from the installed driver's own source (`/usr/src/nvidia-<version>`, with the fixes the
-  driver's `dkms.conf` lists for your kernel, as DKMS applies them) plus the VRAMShare change: the 580 version
-  ([`scripts/boot/peer-vidmem-dmabuf-580.diff`](../scripts/boot/peer-vidmem-dmabuf-580.diff)) for drivers 580 and
-  590, the 615 version ([`scripts/boot/peer-vidmem-dmabuf-615.diff`](../scripts/boot/peer-vidmem-dmabuf-615.diff)) from
-  595 on ([which version for which driver](dmabuf-drivers.md#the-branches)). The two files are the diffs of the commits
-  pinned in `tools/open-gpu-kernel-modules-580` and `-615`. The build takes 10-30 seconds and uses the symbol versions
-  of the `nvidia-modeset` and `nvidia` modules your kernel loads, so it fits them however they were built (DKMS,
-  Ubuntu's prebuilt packages). Its code and data are byte for byte those of the module a full build of the driver tree
-  gives, as in V2 and D1 (compared on the closed 580 and on 615).
-- Checks it before installing: built for this kernel, the same driver version as the installed `nvidia-modeset` (the
-  module refuses to start otherwise), the same license as the stock `nvidia-drm` (the closed 580 and its open modules
-  share `/usr/src/nvidia-580.178.04`), every imported symbol present with the right version.
-- Puts it in `/lib/modules/<kernel>/updates/vramshare/` and adds one line for that kernel to
-  `/etc/depmod.d/zz-vramshare.conf`, which makes `modprobe` (and so udev at boot) take it instead of the stock one.
-  `/etc/modprobe.d/vramshare.conf` sets `options nvidia-drm peer_vidmem_dmabuf=1`; the stock module ignores that line
-  (the kernel logs `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`).
-- Does the same for every other installed kernel that has the driver.
-- Installs what keeps it in step (next section) and a boot check.
-- Loads nothing. The running `nvidia-drm` stays until the next boot, so the display manager is not stopped.
-
-## Kernel and driver updates
-
-| Event | What happens |
-|---|---|
-| A new kernel (apt, unattended-upgrades) | DKMS or Ubuntu's prebuilt package brings the stock driver for it; then the kernel hook (`/etc/kernel/postinst.d/vramshare`) and the apt hook build VRAMShare's `nvidia-drm` for it. If that build fails, the new kernel boots with the stock `nvidia-drm` (no memory sharing, a working driver) |
-| A new NVIDIA driver release through apt | the apt hook (`/etc/apt/apt.conf.d/99vramshare`, after every dpkg run apt starts) rebuilds against the new source; if the change does not apply or the build fails, that kernel goes back to the stock `nvidia-drm`, logged in `/etc/vramshare/fallbacks.log` |
-| Anything outside apt (`dpkg -i`, a `dkms` command by hand, files copied by hand) | at the next boot, the boot check (`vramshare-guard.service`, before udev loads the driver) finds that the module no longer fits and goes back to the stock `nvidia-drm` for that boot and after; `sudo vramshare-boot sync` rebuilds |
-| A kernel removed | its line and directory go (`/etc/kernel/postrm.d/vramshare`) |
-
-Holding the driver packages, as V1 and D0 do, keeps the driver from moving; kernels still move, and each new one gets
-its build. The hooks run only when something changed and print one line when they build. Nothing here is DKMS: DKMS
-puts its modules in `updates/dkms` and moves other modules of the same name out of its way (the stock one, or the P2P
-guide's), which would leave two packages owning one file.
-
-The boot check is what keeps a mismatch from costing the display: without it, a module that the kernel or
-`nvidia-modeset` refuses would leave the machine with no `nvidia-drm` at all for that boot. It needs the NVIDIA driver
-out of the initramfs (below), because a driver loaded from the initramfs comes before any check.
 
 ## Before you start
 
 - **The changed module works on your cards when loaded by hand**: V2-V4 of [volta-dmabuf.md](volta-dmabuf.md) or
   D1-D3 of [dmabuf-615.md](dmabuf-615.md), the copy test with 0 wrong words. Install for the boot only what you have
   tested.
-- **The driver's source and your kernel's headers**: `ls -d /usr/src/nvidia-$(modinfo -F version nvidia)` must exist
-  (Ubuntu's `nvidia-dkms-*` packages bring it; with Ubuntu's prebuilt modules, install `nvidia-kernel-source-<branch>`
-  or `nvidia-kernel-source-<branch>-open` to match), and `linux-headers-$(uname -r)`. Plus `build-essential` and
-  `zstd`.
-- **The NVIDIA driver out of the initramfs.** A fresh Ubuntu 26.04 builds the initramfs with dracut, which puts the
-  driver in: the stock `nvidia-drm` then loads before the root file system, before the boot check and before
-  VRAMShare's module could. The install refuses in that case and prints the fix. Check:
+- **The driver's source and your kernel's headers.** `ls -d /usr/src/nvidia-$(modinfo -F version nvidia)` must exist.
+  Ubuntu's `nvidia-dkms-*` packages bring it. With Ubuntu's prebuilt modules, install `nvidia-kernel-source-<branch>`
+  or `nvidia-kernel-source-<branch>-open` to match. You also need `linux-headers-$(uname -r)`, plus `build-essential`
+  and `zstd`.
+- **The NVIDIA driver out of the initramfs.** The initramfs is the small image the kernel starts from. A fresh Ubuntu
+  26.04 builds the initramfs with dracut, which puts the driver in: the stock `nvidia-drm` then loads before the root
+  file system, before the boot check and before VRAMShare's module could. The install refuses in that case and prints
+  the fix. Check:
 
   ```bash
   lsinitramfs /boot/initrd.img-$(uname -r) | grep -E '(^|/)nvidia(-drm|-modeset|-uvm|-peermem)?\.ko' || echo none
   ```
 
-  If it prints modules rather than `none`, leave them out and rebuild (the same step as
+  Expected: `none`. If it prints modules instead, leave them out and rebuild (the same step as
   [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory), for the BAR1 resize):
 
   ```bash
@@ -85,17 +58,17 @@ out of the initramfs (below), because a driver loaded from the initramfs comes b
   ```
 
   The console and boot splash then switch to the NVIDIA driver a few seconds later in the boot.
-- **Secure Boot off** ([BIOS](machine-setup.md#1-bios)). With Secure Boot on, the tool signs the module with Ubuntu's MOK
-  (the key DKMS uses, `/var/lib/shim-signed/mok/`) and refuses if none is enrolled, printing how to enroll one; that
-  path was not tested.
-- **Not with the P2P guide's patched driver**: the tool refuses when the guide's patched modules own the driver for the
-  kernel, as the guide's own boot install (`p2p-install.sh`) refuses a later override of its modules. For both at every
-  boot, put VRAMShare's change into the patched build instead and let that one install place all five modules:
+- **Secure Boot off** ([BIOS](machine-setup.md#1-bios)). With Secure Boot on, the tool signs the module with Ubuntu's
+  [MOK](glossary.md#secure-boot-mok), the key DKMS uses (`/var/lib/shim-signed/mok/`). It refuses if none is
+  enrolled, and prints how to enroll one. That path was not tested.
+- **Not with the P2P guide's patched driver.** The tool refuses when the guide's patched modules own the driver for
+  the kernel, as the guide's own boot install (`p2p-install.sh`) refuses a later override of its modules. For both at
+  every boot, put VRAMShare's change into the patched build instead and let that one install place all five modules:
   [with the P2P guide's patched driver](#with-the-p2p-guides-patched-driver-one-build-one-install), below.
 
 ## Install
 
-From a checkout of this repository (no submodules needed):
+Run it from a checkout of this repository (no submodules needed). Start with the dry run:
 
 ```bash
 cd ~/vramshare   # this repository
@@ -109,37 +82,44 @@ sudo scripts/vramshare-boot install --yes
 ```
 
 Expected: the checks as `ok` lines, the resolution line
-`insmod /lib/modules/<kernel>/updates/vramshare/nvidia-drm.ko peer_vidmem_dmabuf=1 modeset=1` (Ubuntu 26.04 sets
-`modeset=1` in two files, so it may appear twice), and
-`INSTALLED for <kernel>`. Reboot:
+`insmod /lib/modules/<kernel>/updates/vramshare/nvidia-drm.ko peer_vidmem_dmabuf=1 modeset=1`, and
+`INSTALLED for <kernel>`. Ubuntu 26.04 sets `modeset=1` in two files, so it may appear twice. The install loads
+nothing: the desktop keeps running, and the new module comes with the next boot. Reboot:
 
 ```bash
 sudo reboot
 ```
 
-**Installed before the rename, with `drmshare-boot`?** The same two commands replace it: `install` puts the new files in
-place, then moves the old ones (`zz-drmshare.conf`, `drmshare.conf`, `updates/drmshare`, the hooks, the guard service,
+**An install made with `drmshare-boot`:** the same two commands replace it. `install` puts the new files in place,
+then moves the old ones (`zz-drmshare.conf`, `drmshare.conf`, `updates/drmshare`, the hooks, the guard service,
 `/usr/local/sbin/drmshare-boot`) to `/var/backups/vramshare/<date>/drmshare`. Until then `check` says the old install
 is still there, and `uninstall --yes` removes both.
 
 ## Check
 
+After the reboot:
+
 ```bash
 sudo vramshare-boot check
 ```
 
-One `PASS`, `FAIL`, `WARN` or `INFO` line each: installed, the options line, the kernel's line, the file `modprobe`
-takes, the module against the driver, the module loaded now, `peer_vidmem_dmabuf=Y`, the initramfs, other kernels,
-past fallbacks (without `sudo` it cannot read the initramfs, which Ubuntu keeps root-only, and says so). The exit
-status is the number of `FAIL` lines; the last line must be `BOOT INSTALL OK: kernel <kernel>
-loads VRAMShare's nvidia-drm at boot, and it is loaded now`. Then the copy test of V4 or D3, which moves data: the check
-does not.
+Expected: the last line must be
+`BOOT INSTALL OK: kernel <kernel> loads VRAMShare's nvidia-drm at boot, and it is loaded now`.
+
+- It prints one `PASS`, `FAIL`, `WARN` or `INFO` line each: installed, the options line, the kernel's line, the file
+  `modprobe` takes, the module against the driver, the module loaded now, `peer_vidmem_dmabuf=Y`, the initramfs, other
+  kernels, past fallbacks.
+- The exit status is the number of `FAIL` lines.
+- Without `sudo` it cannot read the initramfs, which Ubuntu keeps root-only, and says so.
 
 ```bash
 cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf
 ```
 
-Expected: `Y`, with the display manager running as usual.
+Expected: `Y`, with the display manager running as usual. If the file is missing, see
+[troubleshooting](troubleshooting.md#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing).
+
+Then run the copy test of V4 or D3, which moves data: the check does not.
 
 ## Back to the stock nvidia-drm
 
@@ -155,25 +135,73 @@ Expected: `Y`, with the display manager running as usual.
   sudo reboot
   ```
 
-  It moves the modules, the depmod.d and modprobe.d files and `/etc/vramshare` to `/var/backups/vramshare/<time>-uninstall/`,
-  removes the hooks, the boot check and the tool, and runs `depmod` for every kernel. The next boot loads the stock
-  `nvidia-drm`; `vramshare-boot` is gone, so check with `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf`
-  (`No such file or directory`) or `modinfo -n nvidia-drm` (the stock path, `updates/dkms/...` on a DKMS install).
+  It moves the modules, the depmod.d and modprobe.d files and `/etc/vramshare` to
+  `/var/backups/vramshare/<time>-uninstall/`, removes the hooks, the boot check and the tool, and runs `depmod` for
+  every kernel. The next boot loads the stock `nvidia-drm`. `vramshare-boot` is gone by then, so check with
+  `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` (`No such file or directory`) or
+  `modinfo -n nvidia-drm` (the stock path, `updates/dkms/...` on a DKMS install).
+
+## Kernel and driver updates
+
+After an update the machine has either VRAMShare's module rebuilt for it, or the stock `nvidia-drm`: a working
+driver, without memory sharing.
+
+| Event | What happens |
+|---|---|
+| A new kernel (apt, unattended-upgrades) | DKMS or Ubuntu's prebuilt package brings the stock driver for it; then the kernel hook (`/etc/kernel/postinst.d/vramshare`) and the apt hook build VRAMShare's `nvidia-drm` for it. If that build fails, the new kernel boots with the stock `nvidia-drm` (no memory sharing, a working driver) |
+| A new NVIDIA driver release through apt | the apt hook (`/etc/apt/apt.conf.d/99vramshare`, after every dpkg run apt starts) rebuilds against the new source; if the change does not apply or the build fails, that kernel goes back to the stock `nvidia-drm`, logged in `/etc/vramshare/fallbacks.log` |
+| Anything outside apt (`dpkg -i`, a `dkms` command by hand, files copied by hand) | at the next boot, the boot check (`vramshare-guard.service`, before udev loads the driver) finds that the module no longer fits and goes back to the stock `nvidia-drm` for that boot and after; `sudo vramshare-boot sync` rebuilds |
+| A kernel removed | its line and directory go (`/etc/kernel/postrm.d/vramshare`) |
+
+- Holding the driver packages, as V1 and D0 do, keeps the driver from moving. Kernels still move, and each new one
+  gets its build.
+- The hooks run only when something changed and print one line when they build.
+- Nothing here is DKMS. DKMS puts its modules in `updates/dkms` and moves other modules of the same name out of its
+  way (the stock one, or the P2P guide's), which would leave two packages owning one file.
+- The boot check is what keeps a mismatch from costing the display. Without it, a module that the kernel or
+  `nvidia-modeset` refuses would leave the machine with no `nvidia-drm` at all for that boot. It needs the NVIDIA
+  driver out of the initramfs ([Before you start](#before-you-start)), because a driver loaded from the initramfs
+  comes before any check.
+
+## What it does
+
+- **Builds `nvidia-drm` alone** from the installed driver's own source (`/usr/src/nvidia-<version>`, with the fixes
+  the driver's `dkms.conf` lists for your kernel, as DKMS applies them) plus the VRAMShare change: the 580 version
+  ([`scripts/boot/peer-vidmem-dmabuf-580.diff`](../scripts/boot/peer-vidmem-dmabuf-580.diff)) for drivers 580 and
+  590, the 615 version ([`scripts/boot/peer-vidmem-dmabuf-615.diff`](../scripts/boot/peer-vidmem-dmabuf-615.diff)) from
+  595 on ([which version for which driver](dmabuf-drivers.md#the-branches)). The two files are the diffs of the commits
+  pinned in `tools/open-gpu-kernel-modules-580` and `-615`. The build takes 10-30 seconds. It uses the symbol versions
+  of the `nvidia-modeset` and `nvidia` modules your kernel loads, so it fits them however they were built (DKMS,
+  Ubuntu's prebuilt packages). Its code and data are byte for byte those of the module a full build of the driver tree
+  gives, as in V2 and D1 (compared on the closed 580 and on 615).
+- **Checks it before installing**: built for this kernel, the same driver version as the installed `nvidia-modeset`
+  (the module refuses to start otherwise), the same license as the stock `nvidia-drm` (the closed 580 and its open
+  modules share `/usr/src/nvidia-580.178.04`), every imported symbol present with the right version.
+- **Puts it in `/lib/modules/<kernel>/updates/vramshare/`** and adds one line for that kernel to
+  `/etc/depmod.d/zz-vramshare.conf`, which makes `modprobe` (and so udev at boot) take it instead of the stock one.
+  `/etc/modprobe.d/vramshare.conf` sets `options nvidia-drm peer_vidmem_dmabuf=1`; the stock module ignores that line
+  (the kernel logs `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`).
+- **Does the same for every other installed kernel** that has the driver.
+- **Installs what keeps it in step** ([Kernel and driver updates](#kernel-and-driver-updates)) and a boot check.
+- **Loads nothing.** The running `nvidia-drm` stays until the next boot, so the display manager is not stopped.
 
 ## With the P2P guide's patched driver: one build, one install
 
-For real CUDA P2P beside VRAMShare at every boot: the NCCL fork then uses both
-([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)). The
-[P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus)'s patched driver for GeForce RTX 30
+This gives you real [CUDA P2P](glossary.md#p2p-peer-to-peer-peer-access) beside VRAMShare at every boot: the
+[NCCL fork](glossary.md#nccl-fork) then uses both
+([nccl.md](nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)).
+
+The [P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus)'s patched driver for GeForce RTX 30
 cards ([geforce-dynbar1-p2p](https://github.com/Cinderella-Man/geforce-dynbar1-p2p)) changes `nvidia.ko` and leaves
-`nvidia-drm` as NVIDIA wrote it, so VRAMShare's change goes into that build, and the patched driver's own boot install
+`nvidia-drm` as NVIDIA wrote it. So VRAMShare's change goes into that build, and the patched driver's own boot install
 (`contrib/p2p-install.sh`) puts all five modules in place. `vramshare-boot` is not used: it and that install both
 override `nvidia-drm` for the kernel, and each refuses the other. Every step is here; the P2P guide explains them at
 length (its procedure, steps 1-16).
 
 What it takes: GeForce RTX 30 cards (GA102: RTX 3080, 3080 Ti, 3090, 3090 Ti; other chips are opt-in in the patched
-driver), Ubuntu 26.04 with NVIDIA's open driver 615.71.09 (`nvidia-driver-615-open`), **Above 4G Decoding** on in the
-BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver out of the initramfs ([above](#before-you-start)).
+driver). Ubuntu 26.04 with NVIDIA's open driver 615.71.09 (`nvidia-driver-615-open`). **Above 4G Decoding** on in the
+BIOS, and Resizable BAR on if it offers it. Secure Boot off. The NVIDIA driver out of the initramfs
+([above](#before-you-start)).
 
 1. **Hold the driver**: the patched modules work only with 615.71.09's user space, and an upgrade would leave them
    behind (`nvidia-smi`: "Driver/library version mismatch").
@@ -182,11 +210,12 @@ BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver 
    dpkg -l | awk '/^ii/ && $2 ~ /615/ {print $2}' | xargs sudo apt-mark hold
    ```
 
-2. **IOMMU in passthrough**: add `iommu=pt` (Intel: `intel_iommu=on iommu=pt`) to `GRUB_CMDLINE_LINUX_DEFAULT` in
-   `/etc/default/grub`, then `sudo update-grub`.
-3. **BAR1 at least each card's memory, at every boot.** `sudo lspci -vv -d 10de: | grep 'Region 1'`: a card at
-   `[size=256M]` gets its window from [geforce-bar1-resize](https://github.com/Cinderella-Man/geforce-bar1-resize)
-   (`--vram`: the card's memory, `24G` for an RTX 3090):
+2. **[IOMMU](glossary.md#iommu-passthrough-iommupt) in passthrough**: add `iommu=pt` (Intel:
+   `intel_iommu=on iommu=pt`) to `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub`, then `sudo update-grub`.
+3. **[BAR1](glossary.md#bar1-the-memory-window) at least each card's memory, at every boot.**
+   `sudo lspci -vv -d 10de: | grep 'Region 1'`: a card at `[size=256M]` gets its window from
+   [geforce-bar1-resize](https://github.com/Cinderella-Man/geforce-bar1-resize) (`--vram`: the card's memory, `24G`
+   for an RTX 3090):
 
    ```bash
    git clone https://github.com/Cinderella-Man/geforce-bar1-resize.git ~/geforce-bar1-resize && cd ~/geforce-bar1-resize
@@ -205,9 +234,10 @@ BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver 
    echo "options nvidia NVreg_RegistryDwordsPerDevice=\"$LINE\"" | sudo tee /etc/modprobe.d/zz-geforce-bar1-resize.conf
    ```
 
-   If the cards already have the large window in this boot (resized by hand earlier), `check` prints `PLAN none: BAR1
-   already 32768 MiB, skip`: that is about this boot only; the installed service still enlarges them at the next one.
-   Reboot once, then check that `cat /proc/cmdline` has `iommu=pt` and every `Region 1` is at least the card's memory.
+   If the cards already have the large window in this boot (resized by hand earlier), `check` prints
+   `PLAN none: BAR1 already 32768 MiB, skip`: that is about this boot only; the installed service still enlarges them
+   at the next one. Reboot once, then check that `cat /proc/cmdline` has `iommu=pt` and every `Region 1` is at least
+   the card's memory.
 4. **The patched driver with VRAMShare's change**, built (`~/vramshare` is a checkout of this repository):
 
    ```bash
@@ -252,11 +282,14 @@ BIOS (Resizable BAR on if it offers it), Secure Boot off, and the NVIDIA driver 
 7. **After the reboot**: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints `Y`;
    `sudo contrib/p2p-check.sh` exits 0 with `SETUP OK`; `nvidia-smi topo -p2p r` says `OK` between the cards; then
    VRAMShare's copy test ([dmabuf-615.md D3](dmabuf-615.md)).
-8. **Programs that use VRAMShare** need the cards' render nodes: the `render` group for the user, `SupplementaryGroups=render`
-   for a systemd service ([nccl.md, What you need](nccl.md#what-you-need)).
+8. **Programs that use VRAMShare** need the cards' render nodes: the `render` group for the user,
+   `SupplementaryGroups=render` for a systemd service ([nccl.md, What you need](nccl.md#what-you-need)).
 
-**A new kernel** boots Ubuntu's stock modules (no P2P, no VRAMShare; the programs still run, and the stock `nvidia-drm`
-logs `unknown parameter 'peer_vidmem_dmabuf' ignored`) until the build is redone for it, on the new kernel:
+### After a kernel update
+
+**A new kernel** boots Ubuntu's stock modules until the build is redone for it, on the new kernel. Until then there is
+no P2P and no VRAMShare; the programs still run, and the stock `nvidia-drm` logs
+`unknown parameter 'peer_vidmem_dmabuf' ignored`. Redo the build:
 
 ```bash
 cd ~/geforce-dynbar1-p2p
@@ -267,19 +300,31 @@ sudo contrib/p2p-install.sh --yes && sudo reboot
 
 To build for a kernel that is installed but not running (back to an older one, say), add `KERNEL_UNAME=<that kernel>`
 to `make modules` and `KVER=<that kernel>` to `p2p-install.sh` (`sudo env KVER=... contrib/p2p-install.sh --yes`), then
-reboot into it. Both were run on 2026-11-30 on the machine below, with its second installed kernel standing in for a new
-one: the stock driver on it as said, the build back after the rebuild and a reboot, and the same back to the first
-kernel by name; every boot `SETUP OK`. **Back to stock**: `sudo contrib/p2p-fallback.sh --yes`, `sudo rm /etc/modprobe.d/vramshare.conf`,
-reboot.
+reboot into it.
+
+### Back to stock
+
+`sudo contrib/p2p-fallback.sh --yes`, `sudo rm /etc/modprobe.d/vramshare.conf`, reboot.
+
+### What was tested
 
 Tested on 2026-11-30 on three RTX 3090s on an AMD X570 (two on CPU lanes, one behind the chipset), Ubuntu 26.04.1,
-kernel 7.0.0-44: the patched driver at `85929ec` (the driver code of `13533a2`) with this change, loaded by hand with the
-boot's options in a boot whose windows and IOMMU groups had been set by hand (step 3's reboot was not needed there),
-the integrity test `ALL PASS` on all three pairs; then the install and one reboot: geforce-bar1-resize enlarged the three
-cards before the driver loaded, the build loaded once from `updates/p2p` with `peer_vidmem_dmabuf` `Y`, `p2p-check.sh`
-`SETUP OK`, `topo -p2p r` `OK` on every pair, 0 Xid. A program then used both: CUDA P2P stores between the cards and the
-NCCL fork's VRAMShare buffers (`nvidia_drm` exports, 16 MiB each). Not run there: VRAMShare's copy test after that boot (the
-program's transfers stood in for it), a kernel update through apt (a second installed kernel stood in for it, above).
+kernel 7.0.0-44. The patched driver at `85929ec` (the driver code of `13533a2`) with this change was loaded by hand
+with the boot's options. That boot's windows and IOMMU groups had been set by hand, so step 3's reboot was not needed
+there. The integrity test said `ALL PASS` on all three pairs. Then came the install and one reboot:
+geforce-bar1-resize enlarged the three cards before the driver loaded, the build loaded once from `updates/p2p` with
+`peer_vidmem_dmabuf` `Y`, `p2p-check.sh` `SETUP OK`, `topo -p2p r` `OK` on every pair, 0 [Xid](glossary.md#xid)
+(the driver's error lines in the kernel log).
+
+A program then used both: CUDA P2P stores between the cards and the NCCL fork's VRAMShare buffers (`nvidia_drm`
+exports, 16 MiB each).
+
+The rebuild for a new kernel and the build for a kernel by name were both run on 2026-11-30 on the same machine,
+with its second installed kernel standing in for a new one: the stock driver on it as said above, the build back
+after the rebuild and a reboot, and the same back to the first kernel by name; every boot `SETUP OK`.
+
+Not run there: VRAMShare's copy test after that boot (the program's transfers stood in for it), a kernel update
+through apt (a second installed kernel stood in for it, above).
 
 ## Files
 
@@ -296,6 +341,9 @@ program's transfers stood in for it), a kernel update through apt (a second inst
 | `/var/backups/vramshare/` | what `install` replaced, what `uninstall` removed |
 
 ## Tested
+
+On the closed 580 the whole path ran with reboots. On 615 the install, the load through `modprobe` and the uninstall
+ran, without a reboot.
 
 | | Closed 580.178.04 (DKMS), Tesla V100 + RTX 3090 + RTX 2060 | Open 615.71.09 (Ubuntu's DKMS), three RTX 3090s |
 |---|---|---|
@@ -317,6 +365,6 @@ scratch copy of the module tree on Ubuntu's prebuilt 595.
   check and hooks are the same code as on 580, but the reboot itself ran on 580 only.
 - A real kernel update and a real driver update through apt (the hooks ran by hand, without anything to rebuild).
 - Ubuntu's prebuilt modules (`linux-modules-nvidia-*`) on a machine: built and checked against them on 595, not booted.
-- `vramshare=off` from GRUB, Secure Boot with a MOK, NVIDIA's `.run` installers (no packages, so no hooks: the boot check
-  still catches a mismatch). Beside the P2P guide's boot install the tool is not used at all
+- `vramshare=off` from GRUB, Secure Boot with a MOK, NVIDIA's `.run` installers (no packages, so no hooks: the boot
+  check still catches a mismatch). Beside the P2P guide's boot install the tool is not used at all
   ([one build](#with-the-p2p-guides-patched-driver-one-build-one-install)).

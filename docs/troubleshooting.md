@@ -1,39 +1,59 @@
 # Troubleshooting
 
-Problems that came up with VRAMShare and the programs that use it, each with its symptom, its cause where known, and
-what to do.
+- **What you get:** every problem met so far with VRAMShare and the programs that use it. Each entry says what you
+  see, what it means and what to do, then the cause where it is known and how it was found.
+- **Who it is for:** you have an error line on the screen, a card or a machine that froze, a copy that did not
+  arrive, or a setup that is not faster.
+- **How to use it:** search this page for the line you see, or find it in the table. Words you do not know are in the
+  [glossary](glossary.md).
 
-| Symptom | Section |
+| You see | Entry |
 |---|---|
-| A Tesla V100 stops answering (`Xid 62`), or the reading card gets `0xffffffff` | [A Tesla V100 in a chipset slot freezes](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory) |
-| A copy finishes without an error, but nothing arrived | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives), [a board that does not carry peer traffic](#on-a-board-that-does-not-carry-peer-traffic) |
-| The whole machine resets; the next boot logs `data fabric sync flood` | [The machine resets](#the-machine-resets-data-fabric-sync-flood) |
-| A card on an x1 riser falls off the bus (`Xid 79`) when the driver starts | [A card on a PCIe x1 riser](#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it) |
-| The kernel log fills with `dmaAllocMapping_GM107` lines while a model loads | [Static BAR1](#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space) |
-| `peer_vidmem_dmabuf` is missing after a reboot with the boot install | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
-| The NCCL fork goes through host memory only when run as a service | [NCCL in a service](#nccl-every-pair-goes-through-host-memory-only-in-a-service) |
+| A Tesla V100 stops answering and `nvidia-smi` hangs: `Xid 62`, in the kernel log `NVRM: Xid (PCI:...): 62` | [A Tesla V100 in a chipset slot freezes](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory) |
+| A card reads wrong data for a moment (`0xffffffff`), or a Tesla V100 logs `Xid 32` | [A Tesla V100 in a chipset slot freezes](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory) |
+| A copy finishes without an error, but nothing arrived | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives), [a board that does not carry traffic between cards](#a-board-that-does-not-carry-traffic-between-cards-the-copy-finishes-nothing-arrives) |
+| A card stops answering: `Xid 119`, `Timeout after 45s of waiting for RPC response from GPU GSP`, then `Xid 154`, `GPU Reset Required` | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives) |
+| The whole machine freezes and resets; the next boot logs `data fabric sync flood` | [The machine resets](#the-machine-resets-data-fabric-sync-flood) |
+| A card on an x1 riser falls off the bus when the driver starts: `Xid 79`, `GPU has fallen off the bus`, `RmInitAdapter failed` | [A card on a PCIe x1 riser](#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it) |
+| The kernel log fills with `dmaAllocMapping_GM107` lines while a model loads, or `VK_ERROR_OUT_OF_DEVICE_MEMORY` | [Static BAR1](#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space) |
+| `peer_vidmem_dmabuf` is missing after a reboot with the boot install: `No such file or directory`, `unknown parameter 'peer_vidmem_dmabuf' ignored`, `no common memory type` | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
+| `nvidia-drm is already loaded (from the initramfs?)` | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
+| The NCCL fork goes through system RAM only when run as a service or in a container: not faster, and no message | [NCCL in a service](#nccl-every-pair-goes-through-system-ram-only-in-a-service) |
 
-The hardware-side problems are the same as for CUDA P2P: a board that does not carry peer traffic, a chipset that
-drops peer reads, the machine reset under heavy reads in both directions. The P2P guide's
+The problems on the hardware side are the same as for [CUDA P2P](glossary.md#p2p-peer-to-peer-peer-access), NVIDIA's
+own way for one card to reach another card's memory: a board that does not carry traffic between cards, a chipset
+that drops one card's reads of another, the machine reset under heavy reads in both directions. The P2P guide's
 [troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md)
 has the CUDA side.
 
 ## A Tesla V100 in a chipset slot freezes (Xid 62) while another card reads its memory
 
-Seen on driver 580 (closed) with a Tesla V100 in the chipset slot of two AMD desktop boards (B550 and B450), with an
-RTX 3090 or another V100 reading its memory through memory sharing.
+**You see:** the Tesla V100 stops answering. The [kernel log](glossary.md#kernel-log) shows
+`NVRM: Xid (PCI:...): 62`, an internal micro-controller halt. An [Xid](glossary.md#xid) is a numbered error line of
+NVIDIA's driver. `nvidia-smi` hangs, and programs on the V100 hang inside the driver. The milder form: the reading
+card gets wrong data for a moment (every wrong word `0xffffffff`, or data from other places in the same buffer), and
+the V100 may log `Xid 32`.
 
-**Symptom:** the V100 stops answering. The kernel log shows `NVRM: Xid (PCI:...): 62` (an internal micro-controller
-halt), `nvidia-smi` hangs, and programs on the V100 hang inside the driver. The milder form: the reading card gets
-wrong data for a moment (every wrong word `0xffffffff`, or data from other places in the same buffer), and the V100
-may log `Xid 32`. The V100's memory itself stays correct: a second read straight after is right.
+**What it means:** another card was reading the V100's memory through the board's chipset at the moment a program
+started or stopped on the V100, and the V100 halted. The V100's memory itself stays correct: a second read straight
+after is right.
 
-**When:** it takes three things at once.
+**What to do:** put a V100 whose memory other cards read in a
+[CPU slot](glossary.md#cpu-slot-cpu-lanes-chipset-slot), or only write across. With the
+[NCCL fork](glossary.md#nccl-fork), VRAMShare's own build of [NCCL](glossary.md#nccl), `NCCL_VRAMSHARE_NOREAD` names
+a card whose memory must not be read
+([nccl-reference.md](nccl-reference.md#nccl_vramshare_noread-a-card-that-must-not-be-read)).
+
+After a freeze a normal reboot can hang in the driver's shutdown. A power cycle brings the card back whole. So does
+Linux's emergency reboot, which skips that shutdown: `sync`, then `echo b | sudo tee /proc/sysrq-trigger`. It restarts
+at once, so save your work first.
+
+**When it happens:** it takes three things at once.
 
 1. The V100 sits in a slot wired through the board's chipset, not in one wired to the CPU.
 2. Another card reads the V100's memory in large pieces (1 MiB per copy or more).
-3. A program starts or stops on the V100 at that moment: a Vulkan device or CUDA context created or destroyed, or a
-   process ending, whether normally, by a crash or killed.
+3. A program starts or stops on the V100 at that moment: a [Vulkan](glossary.md#cuda-and-vulkan) device or CUDA
+   context created or destroyed, or a process ending, whether normally, by a crash or killed.
 
 A loop that keeps starting programs on the V100 during such reads freezes it within seconds. A single program ending
 at the wrong moment mostly gives the milder form, sometimes the freeze (7 of 20 killed programs did one or the other in
@@ -42,67 +62,92 @@ one test).
 **Not affected**, tested:
 
 - writes into the V100's memory: more than 300 runs, every write checked on the V100 during program starts, ends and
-  kills. llama.cpp's all-reduce only writes into the other card, so it is not affected;
+  kills. llama.cpp's [all-reduce](glossary.md#all-reduce), the exchange between the cards after every layer, only
+  writes into the other card, so it is not affected;
 - reads in pieces of 64 KiB or less, each copy on its own (10 runs each);
 - the same V100 in a CPU slot (160 runs on two boards);
 - RTX 3090s being read, in a CPU slot or behind a chipset (about 380 runs);
 - CUDA P2P between two V100s with one of them in the chipset slot (60 runs).
 
-**What to do:** put a V100 whose memory other cards read in a CPU slot, or only write across. After a freeze a normal
-reboot can hang in the driver's shutdown; a power cycle brings the card back whole, and so does Linux's emergency
-reboot, which skips that shutdown (`sync`, then `echo b | sudo tee /proc/sysrq-trigger`; it restarts at once, so save
-your work first).
-
 **Cause:** not proven. In the test where it was measured, the frozen V100 logged a PCIe Completion Timeout of its own:
-while it sets up or tears down a device it needs answers from host memory, and the likely explanation is that these
-queue behind the other card's read requests in the chipset's PCIe switch until the V100's micro-controller gives up.
-It happens inside NVIDIA's closed driver and the card's firmware, so the `nvidia-drm` change cannot fix it. Without
-memory sharing nothing reads the V100's memory this way: CUDA P2P on these cards did not trigger it.
+while it sets up or tears down a device it needs answers from [system RAM](glossary.md#system-ram), and the likely
+explanation is that these queue behind the other card's read requests in the chipset's PCIe switch until the V100's
+micro-controller gives up. It happens inside NVIDIA's closed driver and the card's firmware, so the
+[`nvidia-drm`](glossary.md#kernel-module-nvidia-drm) change cannot fix it. Without
+[memory sharing](glossary.md#memory-sharing-vramshare) nothing reads the V100's memory this way: CUDA P2P on these
+cards did not trigger it.
+
+**How it was found:** seen on [driver 580](glossary.md#driver-580-595-615)
+([closed](glossary.md#closed-driver-open-kernel-modules)) with a Tesla V100 in the chipset slot of two AMD desktop
+boards (B550 and B450), with an RTX 3090 or another V100 reading its memory through memory sharing.
 
 ## Two cards behind one AMD chipset: the copy finishes, nothing arrives
 
-Seen on the test rig's B550 board (driver 580, closed) with an RTX 3090 in the chipset's x16 slot (PCIe 3.0 x4) and a
-GTX 1650 SUPER in one of its x1 slots, a Tesla V100 in the CPU slot. [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s
-test, 1 MiB, every word checked:
+**You see:** the import works and the [copy engine](glossary.md#copy-engine), the part of a card that does the
+copying, reports the copy done. But nothing lands, with nothing in the kernel log. With the driver's GSP firmware on,
+the card waiting for the reads can stop answering instead: `Xid 119`
+(`Timeout after 45s of waiting for RPC response from GPU GSP`) three times, then `Xid 154` (`GPU Reset Required`); it
+needs a reboot. GSP firmware runs on a processor on the card. It is the default for the RTX 20 series, the GTX 16
+series and newer cards ([Turing](glossary.md#card-generations) and newer).
 
-| Pair | Path between the cards | Writes | Reads |
-|---|---|---|---|
-| V100 and GTX 1650 SUPER, both ways | through the CPU | 0 wrong (0.21 GB/s, the x1 link's limit) | 0 wrong |
-| V100 and RTX 3090, both ways | through the CPU | 0 wrong (2.9-3.4 GB/s) | 0 wrong |
-| RTX 3090 and GTX 1650 SUPER, both ways | **both behind the chipset** | **every word wrong** | **every word wrong** (0.00 GB/s) |
+**What it means:** both cards sit in slots of the board's chipset, and the chipset does not pass data from one of its
+slots to another. Every pair that goes through the CPU works.
 
-**Symptom:** the import works and the copy engine reports the copy done, but nothing lands, with nothing in the kernel
-log. With the driver's GSP firmware on (the default for Turing and newer), the card waiting for the reads can stop
-answering instead: `Xid 119` (`Timeout after 45s of waiting for RPC response from GPU GSP`) three times, then `Xid 154`
-(`GPU Reset Required`); it needs a reboot. On this AMD board the card that does the copying logs a PCIe Completion
-Timeout and a Malformed TLP in its error registers (`lspci -vvv`, `UESta`). On an Intel Z390 (outside report, below)
-nothing is recorded at all: the firmware keeps AER from Linux, and even the raw registers of the chipset's ports and
-the cards latch nothing. Only a check of the data shows it.
+**What to do:** at most one card behind an AMD chipset; the others on CPU lanes, in slots wired to the CPU. For more
+cards than one CPU slot takes, use a [bifurcation splitter](glossary.md#riser-oculink-bifurcation-splitter) in the
+CPU slot (one slot divided into several narrower ones), with the board's lane setting to match. Test every new pair with
+[V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks every word: a program
+that does not check would compute with wrong data.
 
 **Cause:** the chipset's own ports refuse requests from one of its slots to another. The header of the logged packet
 (`ECAP_AER+0x1c`) is a completion with status Unsupported Request, sent by the copying card's own chipset port. Reads
 get that answer; writes, which get no answer, are dropped the same way. Requests that leave the chipset toward the CPU
-are passed on, which is why every pair through the CPU works. The chipset's ports have no ACS, so there is no switch to
-turn this on. With the IOMMU translating instead of in passthrough mode (`iommu=pt` dropped) the request does leave the
-chipset, and the CPU sends it back down: the chipset then jammed for 2.5 minutes (network included) until the RTX 3090
-halted (`Xid 62`), and in the other direction the machine hung until a power cycle. Not a route either.
+are passed on, which is why every pair through the CPU works. The chipset's ports have no ACS (the PCIe feature that
+controls how a port forwards traffic between devices), so there is no switch to turn this on. With the
+[IOMMU](glossary.md#iommu-passthrough-iommupt) translating instead of in passthrough mode (`iommu=pt` dropped) the
+request does leave the chipset, and the CPU sends it back down: the chipset then jammed for 2.5 minutes (network
+included) until the RTX 3090 halted (`Xid 62`), and in the other direction the machine hung until a power cycle. Not
+a route either.
 
-**What to do:** at most one card behind an AMD chipset; the others on CPU lanes (for more than one CPU slot's worth, a
-bifurcation splitter in the CPU slot, with the board's lane setting to match). Test every new pair with V4's test,
-which checks every word: a program that does not check would compute with wrong data. CUDA P2P fails the same way:
-an outside report on an Intel Z390 with three RTX A2000s (CUDA P2P on the stock driver) lost every write between the
-two cards on the chipset's root ports, while `nvidia-smi topo -p2p r` said `OK` and every pair with the CPU-port card
-was byte-exact ([the P2P guide's issue #5](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/5)).
+**How it was found:** seen on the test rig's B550 board (driver 580, closed) with an RTX 3090 in the chipset's x16
+slot (PCIe 3.0 x4) and a GTX 1650 SUPER in one of its x1 slots, a Tesla V100 in the CPU slot. V4's test, 1 MiB, every
+word checked:
 
-## On a board that does not carry peer traffic
+| Pair | Path between the cards | Writes | Reads |
+|---|---|---|---|
+| Tesla V100 and GTX 1650 SUPER, both ways | through the CPU | 0 wrong (0.21 GB/s, the x1 link's limit) | 0 wrong |
+| Tesla V100 and RTX 3090, both ways | through the CPU | 0 wrong (2.9-3.4 GB/s) | 0 wrong |
+| RTX 3090 and GTX 1650 SUPER, both ways | **both behind the chipset** | **every word wrong** | **every word wrong** (0.00 GB/s) |
 
-**Symptom:** the import works and the copy engine "finishes", but no word arrives. Nothing is logged: no IOMMU fault,
+On this AMD board the card that does the copying logs a PCIe Completion Timeout and a Malformed TLP in its error
+registers (`lspci -vvv`, `UESta`). On an Intel Z390 (outside report, below) nothing is recorded at all: the firmware
+keeps [AER](glossary.md#aer) (the reporting of PCIe errors) from Linux, and even the raw registers of the chipset's
+ports and the cards latch nothing. Only a check of the data shows it.
+
+CUDA P2P fails the same way: an outside report on an Intel Z390 with three RTX A2000s (CUDA P2P on the
+[stock](glossary.md#stock-driver-patched-driver) driver) lost every write between the two cards on the chipset's root
+ports. `nvidia-smi topo -p2p r` said `OK` there, so P2P was [offered](glossary.md#offered-and-verified), and every
+pair with the CPU-port card was byte-exact
+([the P2P guide's issue #5](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/5)).
+
+<a id="on-a-board-that-does-not-carry-peer-traffic"></a>
+## A board that does not carry traffic between cards: the copy finishes, nothing arrives
+
+**You see:** the import works and the copy engine "finishes", but no word arrives. Nothing is logged: no IOMMU fault,
 no PCIe error, no GPU error.
 
-**Cause:** VRAMShare removes NVIDIA's software refusals, not the hardware's. The data still travels from one card to
-the other over PCIe, and the board has to route it. Some boards do not.
+**What it means:** the board does not route data from one card to the other. VRAMShare removes NVIDIA's software
+refusals, not the hardware's.
 
-Tested on the P106-090 mining board from
+**What to do:** run [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks
+every word, on every new board before trusting it. At most one card behind a chipset; more cards need CPU lanes. What
+is known per board:
+[boards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md).
+
+**Cause:** the data still travels from one card to the other over PCIe, and the board has to route it. Some boards do
+not.
+
+**How it was found:** tested on the P106-090 mining board from
 [pascal-and-volta.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md#the-test-on-a-mining-box-the-driver-said-yes-the-hardware-said-no):
 a Celeron 3865U (Intel Sunrise Point-LP chipset), nine P106-090 behind two ASMedia ASM1184e switches, the IOMMU
 translated, driver 580.178.04, with `nvidia-drm` built from [V2](volta-dmabuf.md#v2-build-nvidia-drm-with-the-option)'s
@@ -114,23 +159,15 @@ steps. Writes only (`NO_READ=1`), 64 MiB, both directions:
 | Two different switches | works | **0 of 16,777,216** |
 | Chipset root port and a card behind a switch | works | **0 of 16,777,216** |
 
-The software side works on Pascal too: the stock module refused the import, the changed one accepted it. Then the copy
-engine "finished" (0.21 GB/s) and nothing arrived, on every path.
+The software side works on Pascal cards such as the P106-090 too: the stock module refused the import, the changed
+one accepted it. Then the copy engine "finished" (0.21 GB/s) and nothing arrived, on every path.
 
 Two cards behind one AMD chipset fail the same silent way
 ([above](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
 
-**What to do:** run [V4](volta-dmabuf.md#v4-test-each-card-writes-and-reads-the-others-memory)'s test, which checks
-every word, on every new board before trusting it. At most one card behind a chipset; more cards need CPU lanes. What
-is known per board: [boards.md](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/boards.md).
-
 ## The machine resets: `data fabric sync flood`
 
-Seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with VRAMShare's `nvidia-drm`, 2026-11-29),
-with the [NCCL fork](nccl.md) and both cards of a pair named in `NCCL_VRAMSHARE_NOREAD`: an RTX 3090 behind the chipset
-(PCIe 3.0 x4) and an RTX 2060 (TU104) on CPU lanes.
-
-**Symptom:** the whole machine freezes and resets. The kernel log just stops, with nothing from the kernel before it;
+**You see:** the whole machine freezes and resets. The kernel log just stops, with nothing from the kernel before it;
 the machine came back by itself, the cards unharmed. The next boot logs:
 
 ```
@@ -145,9 +182,36 @@ check.) To look after a reset:
 journalctl -k -b | grep -e "reset reason" -e "Machine Check"
 ```
 
-**When:** two cards' copy engines read each other's memory at the same time, through the chipset. That is what
-`NCCL_VRAMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's memory,
-and neither writes. On the same board, one run each:
+**What it means:** two cards were reading each other's memory at the same time, through the board's chipset, and the
+AMD CPU stopped on an error it could not recover from.
+
+**What to do:** when one card of a pair is behind an AMD chipset, have each card write into the other's memory rather
+than both read. Save your work before trying a new layout.
+
+- With the [NCCL fork](nccl.md), never name both cards of such a pair in `NCCL_VRAMSHARE_NOREAD`: the value names
+  every card whose bus id contains it, so use a part only one card's bus id has (`04:00`), not one every card shares
+  (`0000:`).
+- Naming one card, such as a Tesla V100 in a chipset slot
+  ([above](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)), keeps the large reads
+  to one direction.
+- The fork's own choice of read mode ([nccl.md](nccl.md#read-or-write-mode-chosen-by-the-fork)) never reads through a
+  chipset: it times reads only between two cards that both sit directly on CPU
+  [root ports](glossary.md#root-port-host-bridge-socket), and keeps every pair with a chipset card in write mode.
+- Both reading through the chipset is slow as well (0.89 GB/s below); between two cards on CPU lanes, both reading
+  ran clean and faster than writing in its one run.
+
+**When it happens:** two cards' copy engines read each other's memory at the same time, through the chipset. That is
+what `NCCL_VRAMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's
+memory, and neither writes.
+
+**Cause:** not known. A sync flood is how an AMD CPU stops when an error on its internal interconnect (the data fabric)
+cannot be recovered; a read whose answer never comes back is a typical way to get one. Both resets on this board had
+reads in both directions through the B550 chipset at once, and both had the RTX 2060 in the pair, so either may be the
+reason. One run is not enough to tell, and the RTX 3090 + Tesla V100 shows that not every such pair resets.
+
+**How it was found:** seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with VRAMShare's
+`nvidia-drm`, 2026-11-29), with the NCCL fork and both cards of a pair named in `NCCL_VRAMSHARE_NOREAD`: an RTX 3090
+behind the chipset (PCIe 3.0 x4) and an RTX 2060 (TU104) on CPU lanes. On the same board, one run each:
 
 | Pair, both cards reading the other's memory at once | Result |
 |---|---|
@@ -160,56 +224,26 @@ once with many threads each: a pair of the same RTX 2060 (then behind the chipse
 engines reading both ways at once did not
 ([the P2P guide's troubleshooting](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
 
-**Cause:** not known. A sync flood is how an AMD CPU stops when an error on its internal interconnect (the data fabric)
-cannot be recovered; a read whose answer never comes back is a typical way to get one. Both resets on this board had
-reads in both directions through the B550 chipset at once, and both had the RTX 2060 in the pair, so either may be the
-reason. One run is not enough to tell, and the RTX 3090 + V100 shows that not every such pair resets.
-
-**What to do:** when one card of a pair is behind an AMD chipset, have each card write into the other's memory rather
-than both read. With the NCCL fork, never name both cards of such a pair in `NCCL_VRAMSHARE_NOREAD`: the value names
-every card whose bus id contains it, so use a part only one card's bus id has (`04:00`), not one every card shares
-(`0000:`). Naming one card, such as a Tesla V100 in a chipset slot
-([above](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)), keeps the large reads to
-one direction. Both reading through the chipset is slow as well (0.89 GB/s above); between two cards on CPU lanes, both
-reading ran clean and faster than writing in its one run. Save your work before trying a new layout.
-
-The fork's own choice of read mode (since 2026-11-29, [nccl.md](nccl.md#read-or-write-mode-chosen-by-the-fork)) never
-reads through a chipset: it times reads only between two cards that both sit directly on CPU root ports, and keeps
-every pair with a chipset card in write mode. Since then both cards reading ran on such pairs in 59 test runs and in
-the training and vLLM runs of nccl.md (a Tesla V100 + RTX 3090 on two ports of one split slot, two RTX 3090s on an
-X570's CPU lanes), without a reset.
+The fork has chosen its read mode by itself since 2026-11-29. Since then both cards reading ran on pairs of two cards
+on CPU root ports in 59 test runs and in the training and vLLM runs of nccl.md (a Tesla V100 + RTX 3090 on two ports
+of one split slot, two RTX 3090s on an X570's CPU lanes), without a reset.
 
 ## A card on a PCIe x1 riser falls off the bus (Xid 79) when the driver starts it
 
-Seen with a GTX 1650 SUPER on a USB-cable x1 riser (the mining kind) in a chipset x1 slot of the test rig's B550 board,
-driver 580.
+**You see:** the card shows up at boot, linked at 2.5 GT/s x1; about 4 seconds after the driver loads, the kernel log
+says `NVRM: Xid (PCI:...): 79, GPU has fallen off the bus`, then `RmInitAdapter failed` over and over. Every access
+to the dead card stalls a CPU core (`pci_pme_list_scan hogged CPU`, clock-watchdog warnings), `nvidia-smi` and `lspci`
+hang, and about 90 seconds after boot the whole machine stops answering.
 
-**Symptom:** the card shows up at boot, linked at 2.5 GT/s x1; about 4 seconds after the driver loads, `NVRM: Xid
-(PCI:...): 79, GPU has fallen off the bus`, then `RmInitAdapter failed` over and over. Every access to the dead card
-stalls a CPU core (`pci_pme_list_scan hogged CPU`, clock-watchdog warnings), `nvidia-smi` and `lspci` hang, and about
-90 seconds after boot the whole machine stops answering. The card's port cannot be read either once the card is gone,
-so the link cannot be fixed from Linux after the fact.
+**What it means:** the [riser](glossary.md#riser-oculink-bifurcation-splitter), the cable that connects the card to a
+short slot, does not carry the link speed the driver switches to when it starts the card. The card
+[falls off the bus](glossary.md#falls-off-the-bus): it stops answering on its slot.
 
-**Cause:** cards idle at 2.5 GT/s and the driver raises the link speed when it starts the card; the riser does not carry
-8 GT/s.
-
-**What to do:** keep the link at 2.5 GT/s from the start. Some boards have a per-slot speed setting; the test rig's
-B550 only has one for the CPU slot and a "Chipset Gen Switch", which set the CPU-to-chipset link to 2.5 GT/s instead
-(and the board then did not set up its chipset slots at all: the cards behind it disappeared). What worked is a
-one-shot service that, before the driver loads, sets the Target Link Speed of the port above every NVIDIA card on an
-x1 link to 2.5 GT/s and retrains the link: [`scripts/x1-riser-gen1.sh`](../scripts/x1-riser-gen1.sh) with
-[`scripts/x1-riser-gen1.service`](../scripts/x1-riser-gen1.service). With it the card started cleanly at every boot
-(2.5 GT/s x1, about 0.25 GB/s each way). The same riser at each speed (the cap set before the driver starts the card:
-raised later, it is not used):
-
-| Cap | Driver start | Copies, each way | Every word checked | The riser link's correctable errors |
-|---|---|---|---|---|
-| none (8 GT/s) | the card falls off the bus (`Xid 79`) | | | |
-| 5 GT/s (`X1_RISER_SPEED=2`) | fine | 0.42 / 0.38 GB/s | 0 wrong, 32 GB in 60 s both ways | **many** (`RxErr`, `BadTLP`, `BadDLLP`, replay timeouts), from the driver start on |
-| 2.5 GT/s (the default) | fine | 0.21 / 0.19 GB/s | 0 wrong, about an hour of traffic | **none** |
-
-At 5 GT/s the link keeps resending damaged packets, which PCIe does by itself, so the data still arrives right, but
-there is no margin left; 2.5 GT/s is the safe setting for this riser. Install:
+**What to do:** keep the link at 2.5 GT/s from the start. Some boards have a per-slot speed setting. Where the riser's
+slot has none, a one-shot service does it: before the driver loads, it sets the Target Link Speed of the port above
+every NVIDIA card on an x1 link to 2.5 GT/s and retrains the link. It is
+[`scripts/x1-riser-gen1.sh`](../scripts/x1-riser-gen1.sh) with
+[`scripts/x1-riser-gen1.service`](../scripts/x1-riser-gen1.service). Install:
 
 ```bash
 sudo install -m 0755 scripts/x1-riser-gen1.sh /usr/local/sbin/x1-riser-gen1
@@ -218,23 +252,41 @@ sudo systemctl enable x1-riser-gen1.service
 ```
 
 It only touches cards on an x1 link; undo with `sudo systemctl disable x1-riser-gen1.service`. The NVIDIA module must
-not be in the initramfs (a fresh Ubuntu 26.04 puts it there: check and fix as in
-[machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)), or it loads before the
-service runs.
+not be in the initramfs, the small image the kernel starts from (a fresh Ubuntu 26.04 puts it there: check and fix as
+in [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)), or it loads before
+the service runs. The link cannot be fixed from Linux after the fact: once the card is gone, its port cannot be read
+either.
 
 **Is a riser close to its limit?** Look at the riser link's correctable errors under load: `lspci -vvv` (`CESta` on the
 card and on the port above it) or `/sys/bus/pci/devices/<card>/aer_dev_correctable`. An outside report's USB-cable
 riser ran an RTX A2000 at 8 GT/s for a whole run, but that link logged `RxErr` / `BadTLP` while every other link was
 clean: it works with no margin. The test rig's riser looked the same at 5 GT/s and logged none at 2.5 GT/s (table
-above).
+below).
+
+**Cause:** cards idle at 2.5 GT/s and the driver raises the link speed when it starts the card; the riser does not
+carry 8 GT/s. GT/s is the speed of a PCIe link: 2.5 GT/s is PCIe 1.0, 5 GT/s is PCIe 2.0 and 8 GT/s is PCIe 3.0.
+
+**How it was found:** seen with a GTX 1650 SUPER on a USB-cable x1 riser (the mining kind) in a chipset x1 slot of the
+test rig's B550 board, driver 580. The test rig's B550 only has a speed setting for the CPU slot and a "Chipset Gen
+Switch", which set the CPU-to-chipset link to 2.5 GT/s instead (and the board then did not set up its chipset slots
+at all: the cards behind it disappeared). What worked is the one-shot service. With it the card started cleanly at
+every boot (2.5 GT/s x1, about 0.25 GB/s each way). The same riser at each speed (the cap set before the driver starts
+the card: raised later, it is not used):
+
+| Cap | Driver start | Copies, each way | Every word checked | The riser link's correctable errors |
+|---|---|---|---|---|
+| none (8 GT/s) | the card falls off the bus (`Xid 79`) | | | |
+| 5 GT/s (`X1_RISER_SPEED=2`) | fine | 0.42 / 0.38 GB/s | 0 wrong, 32 GB in 60 s both ways | **many** (`RxErr`, `BadTLP`, `BadDLLP`, replay timeouts), from the driver start on |
+| 2.5 GT/s (the default) | fine | 0.21 / 0.19 GB/s | 0 wrong, about an hour of traffic | **none** |
+
+At 5 GT/s the link keeps resending damaged packets, which PCIe does by itself, so the data still arrives right, but
+there is no margin left; 2.5 GT/s is the safe setting for this riser.
 
 ## Vulkan: the kernel log fills with `dmaAllocMapping_GM107: can't alloc VA space`
 
-Seen with llama.cpp's Vulkan backend on an RTX 3060 12 GB with Resizable BAR (16 GB window) on driver 580 and 595, with
-or without memory sharing; measured on 615 too, which logs fewer lines (25 per failed allocation instead of 73).
-
-**Symptom:** while a model of more than about 4 GB loads onto that card, the kernel log gets hundreds of `NVRM` lines
-(1182 for one load of Qwen3.8-27B split across two cards):
+**You see:** while a model of more than about 4 GB loads onto a card whose
+[memory window](glossary.md#bar1-the-memory-window) (BAR1) can hold all of its memory, here an RTX 3060 12 GB with a
+16 GB window, the kernel log gets hundreds of `NVRM` lines (1182 for one load of Qwen3.8-27B split across two cards):
 
 ```
 NVRM: dmaAllocMapping_GM107: can't alloc VA space for mapping.
@@ -254,17 +306,15 @@ sudo tools/bar1_probe 1 1024 11
 prints `block 4: vkAllocateMemory VkResult -2, stop` and `done: 4 blocks, 4.00 GiB mapped, NVRM lines +73` (the
 first argument is the card, in `nvidia-smi` order).
 
-**Cause:** the driver's **static BAR1**. When a card's memory window can hold all of its memory (16 GB window, 12 GB
-memory), the driver maps all the memory into the window once, at load, with 2 MB pages. Not every allocation may use
-that mapping (`kbusIncreaseStaticBar1Refcount_TU102` in NVIDIA's source: on 580 and 595 only memory with 2 MB pages;
-615 relaxes the rule, and Vulkan's memory still does not qualify), so the driver maps Vulkan's host-visible memory into
-what is left of the window: 16 - 12 = 4 GB. llama.cpp puts every buffer in
-host-visible video memory when Resizable BAR is on. Once those 4 GB are used, every further attempt fails inside the
-driver (the log lines) and llama.cpp quietly falls back to plain video memory. A card whose window the driver does not
-map statically (here the RTX 2060 with its 8 GB window for 6 GB) maps all its memory without a line.
+**What it means:** nothing is wrong with the results. The driver keeps all of the card's memory mapped into its memory
+window for good, which is called [static BAR1](glossary.md#static-and-dynamic-bar1). Only the rest of the window is
+left for what Vulkan maps, and each attempt past it fails inside the driver.
 
-**Fix:** turn static BAR1 off with the driver's per-card key `RMForceStaticBar1=0`, for **every** card, and reboot.
-Without geforce-bar1-resize, write the line yourself (driver 580 and 615; on 595 the per-card form misses a card, use
+**What to do:** turn static BAR1 off with the driver's per-card key `RMForceStaticBar1=0`, for **every** card, and
+reboot. Which way depends on your setup.
+
+**Without [geforce-bar1-resize](glossary.md#geforce-bar1-resize)**, the tool that enlarges a card's memory window at
+every boot, write the line yourself (driver 580 and 615; on 595 the per-card form misses a card, use
 `NVreg_RegistryDwords="RMForceStaticBar1=0"` there, [dmabuf-drivers.md](dmabuf-drivers.md)). The file name is the one
 geforce-bar1-resize uses, so the two never write competing lines:
 
@@ -276,9 +326,10 @@ echo "options nvidia NVreg_RegistryDwordsPerDevice=\"$LINE\"" | sudo tee /etc/mo
 If the initramfs carries the NVIDIA driver ([machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)
 shows how to check), run `sudo update-initramfs -u` too, or the driver loads with the old options.
 
-If geforce-bar1-resize is installed, it writes that file: its default `DRIVER_OPTION=auto` covers only the cards it
-enlarged itself; a card with a large window of its own (most RTX 30 and newer with Resizable BAR on) needs
-`DRIVER_OPTION=on` in `/etc/geforce-bar1-resize.conf`, then:
+**If geforce-bar1-resize is installed**, it writes that file: its default `DRIVER_OPTION=auto` covers only the cards
+it enlarged itself; a card with a large window of its own (most RTX 30 and newer with
+[Resizable BAR](glossary.md#resizable-bar-above-4g-decoding) on) needs `DRIVER_OPTION=on` in
+`/etc/geforce-bar1-resize.conf`, then:
 
 ```bash
 sudo geforce-bar1-resize driver-option --write
@@ -289,11 +340,8 @@ Expected: one `pci=...;RMForceStaticBar1=0;` group per card. After the reboot `t
 `11.00 GiB` with `NVRM lines +0`, and the model loads without a line. Speeds in llama.cpp do not change (same numbers
 within 1 % on 580 and 595).
 
-**On driver 595 the per-card option misses one card.** 595 reads `NVreg_RegistryDwordsPerDevice` while it sets up each
-card, but looks the card up in its device list before the card is added to it. Each card gets its keys only when a
-later card is set up, so the last card the driver finds (here the RTX 3060 at `2b:00.0`) never gets them, and on a
-machine with one GPU no card does. 580 and 615 do not have this problem: 580 adds the card first, and 615 matches the
-keys against the card being set up (the fix NVIDIA shipped). On 595, give the key to all cards at once instead:
+**On driver 595 the per-card option misses one card** (why is under Cause, below). On 595, give the key to all cards
+at once instead:
 
 ```bash
 echo 'options nvidia NVreg_RegistryDwords="RMForceStaticBar1=0"' | sudo tee /etc/modprobe.d/zz-static-bar1-off.conf
@@ -326,16 +374,51 @@ came back with `nvidia-modeset`, `rmmod nvidia_drm` first). Expected: `sudo tool
 and a per-card `RMForceStaticBar1=1` for the first card still reaches it (2 GiB on the RTX 2060). Not published as a
 driver branch.
 
+**Cause:** the driver's **static BAR1**. When a card's memory window can hold all of its memory (16 GB window, 12 GB
+memory), the driver maps all the memory into the window once, at load, with 2 MB pages. Not every allocation may use
+that mapping (`kbusIncreaseStaticBar1Refcount_TU102` in NVIDIA's source: on 580 and 595 only memory with 2 MB pages;
+615 relaxes the rule, and Vulkan's memory still does not qualify), so the driver maps Vulkan's host-visible memory into
+what is left of the window: 16 - 12 = 4 GB. llama.cpp puts every buffer in host-visible video memory when Resizable
+BAR is on. Once those 4 GB are used, every further attempt fails inside the driver (the log lines) and llama.cpp
+quietly falls back to plain video memory. A card whose window the driver does not map statically (here the RTX 2060
+with its 8 GB window for 6 GB) maps all its memory without a line.
+
+**Why driver 595's per-card option misses one card:** 595 reads `NVreg_RegistryDwordsPerDevice` while it sets up each
+card, but looks the card up in its device list before the card is added to it. Each card gets its keys only when a
+later card is set up, so the last card the driver finds (here the RTX 3060 at `2b:00.0`) never gets them, and on a
+machine with one GPU no card does. 580 and 615 do not have this problem: 580 adds the card first, and 615 matches the
+keys against the card being set up (the fix NVIDIA shipped).
+
+**How it was found:** seen with llama.cpp's Vulkan backend on an RTX 3060 12 GB with Resizable BAR (16 GB window) on
+driver 580 and 595, with or without memory sharing; measured on 615 too, which logs fewer lines (25 per failed
+allocation instead of 73).
 
 ## Boot install: after a reboot `peer_vidmem_dmabuf` is missing
 
-**Symptom:** with the boot install ([boot-install.md](boot-install.md)) in place,
-`cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` says `No such file or directory` (the stock `nvidia-drm`
-is loaded), and the kernel log has `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`. The desktop works as
-before; memory sharing does not (the import is refused: `no common memory type`).
+**You see:** with the [boot install](glossary.md#trial-load-boot-install) ([boot-install.md](boot-install.md)) in
+place, `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` says `No such file or directory`, and the kernel log
+has `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`. The desktop works as before; memory sharing does not
+(the import is refused: `no common memory type`).
 
-**Cause:** that kernel went back to the stock `nvidia-drm`, on purpose. `vramshare-boot check` names the reason; the
-usual ones:
+**What it means:** the stock `nvidia-drm` is loaded. That kernel went back to it, on purpose.
+
+**What to do:** rebuild for every kernel, then reboot:
+
+```bash
+sudo vramshare-boot sync
+sudo vramshare-boot check
+```
+
+`check` must end in `BOOT INSTALL OK` (after `vramshare=off`: `sudo vramshare-boot install --yes`). If the build fails,
+its log says why; a driver release the change does not apply to stays on the stock module until VRAMShare has a
+version for it ([dmabuf-drivers.md](dmabuf-drivers.md)).
+
+**`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u vramshare-guard` says
+`nvidia-drm is already loaded (from the initramfs?)`, the initramfs carries the NVIDIA driver again (a dracut setting
+removed). Leave it out as in
+[machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) and reboot.
+
+**Cause:** `vramshare-boot check` names the reason why that kernel went back to the stock module; the usual ones:
 
 - **The driver changed outside apt** (`dpkg -i`, a `dkms` command by hand, a `.run` installer), so VRAMShare's module no
   longer matched it: the boot check (`vramshare-guard.service`) set it aside before udev loaded the driver. Its line in
@@ -348,39 +431,30 @@ usual ones:
   again.
 - **A new kernel booted before its build**: kernels installed outside apt and its kernel hooks.
 
-**Fix:** rebuild for every kernel, then reboot:
+<a id="nccl-every-pair-goes-through-host-memory-only-in-a-service"></a>
+## NCCL: every pair goes through system RAM, only in a service
 
-```bash
-sudo vramshare-boot sync
-sudo vramshare-boot check
-```
+**You see:** the NCCL fork with `NCCL_VRAMSHARE_TRANSPORT=1` takes VRAMShare when you run a program yourself, but the
+same program started as a systemd service (or in a container) is as slow as through system RAM, and says nothing:
+services often leave `NCCL_DEBUG` unset, and the fork's warning is a WARN line.
 
-`check` must end in `BOOT INSTALL OK` (after `vramshare=off`: `sudo vramshare-boot install --yes`). If the build fails,
-its log says why; a driver release the change does not apply to stays on the stock module until VRAMShare has a
-version for it ([dmabuf-drivers.md](dmabuf-drivers.md)).
+**What it means:** the user the service runs as cannot open the cards' render nodes, so the fork gets no shared memory
+and sends everything through system RAM.
 
-**`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u vramshare-guard` says `nvidia-drm is already
-loaded (from the initramfs?)`, the initramfs carries the NVIDIA driver again (a dracut setting removed). Leave it out
-as in [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) and reboot.
-
-## NCCL: every pair goes through host memory, only in a service
-
-**Symptom:** the NCCL fork with `NCCL_VRAMSHARE_TRANSPORT=1` takes VRAMShare when you run a program yourself, but the same
-program started as a systemd service (or in a container) is as slow as host memory, and says nothing: services often
-leave `NCCL_DEBUG` unset, and the fork's warning is a WARN line. Seen on three RTX 3090s, 2026-11-30: a model server
-running as its own user held none of `nvidia_drm`'s buffers.
-
-**Cause:** NVIDIA's Vulkan, which the fork uses for the memory sharing, offers dma-bufs only to a process that can open
-the card's render node, `/dev/dri/renderD*` (group `render`, mode 0660). A desktop login gets access to the cards of its
-seat; a service user gets none of that.
-
-**Fix:** `SupplementaryGroups=render` in the service's unit (or the user in the `render` group, or the render nodes
-passed into the container), then restart it. Check while it runs:
+**What to do:** `SupplementaryGroups=render` in the service's unit (or the user in the `render` group, or the render
+nodes passed into the container), then restart it. Check while it runs:
 
 ```bash
 sudo awk 'NR > 3 && /^[0-9]/ {print $1, $5}' /sys/kernel/debug/dma_buf/bufinfo | sort | uniq -c
 ```
 
-The fork's buffers are exported by `nvidia_drm`, 16 MiB each (`16777216`), one per pair and direction. From release
-`v2.32.7-drmshare.2` the fork also writes the first pair without VRAMShare to standard error, once, when `NCCL_DEBUG` is
-off ([nccl.md, Check that it is used](nccl.md#4-check-that-it-is-used)).
+Expected: the fork's buffers. They are exported by `nvidia_drm`, 16 MiB each (`16777216`), one per pair and direction.
+From release `v2.32.7-drmshare.2` the fork also writes the first pair without VRAMShare to standard error, once, when
+`NCCL_DEBUG` is off ([nccl.md, Check that it is used](nccl.md#4-check-that-it-is-used)).
+
+**Cause:** NVIDIA's Vulkan, which the fork uses for the memory sharing, offers [dma-bufs](glossary.md#dma-buf) (the
+shared buffers) only to a process that can open the card's render node, `/dev/dri/renderD*` (group `render`, mode
+0660). A desktop login gets access to the cards of its seat; a service user gets none of that.
+
+**How it was found:** seen on three RTX 3090s, 2026-11-30: a model server running as its own user held none of
+`nvidia_drm`'s buffers.
