@@ -124,15 +124,22 @@ the fork chooses it by itself it gains there too ([read or write mode](../nccl.m
 [nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27); the same machine, driver, model and vLLM as
 below; [how](../nccl.md#with-volta-forevers-main-one-process)):
 
-- **Stock NCCL through host memory** (2.32.6 built with CUDA 12 for sm_70 and sm_86, given by `VF_AUDIT_MAP`;
-  `CUDA_DEVICE_MAX_CONNECTIONS=1`), vLLM's own start with every card through `vf`, against one process per card
-  (`tools/vllm-volta run`, the V100's through the same build) in the same session, tokens/s:
+- vLLM's own start with every card through `vf`, the NCCL given by `VF_AUDIT_MAP` alone,
+  `CUDA_DEVICE_MAX_CONNECTIONS=1`, against one process per card (`tools/vllm-volta run`, the V100's through the same
+  build) in the same session; stock NCCL 2.32.6 and the fork both built with CUDA 12 for sm_70 and sm_86, tokens/s:
 
   | | prefill | decode, batch 32 | decode, one stream | mixed |
   |---|---|---|---|---|
-  | one process tree, RTX 3090 first (two runs) | 7,115-7,119 | 2,205-2,206 | 199 | 6,726-6,731 |
-  | one process tree, the V100 first | 7,118 | 2,197 | 198 | 6,731 |
-  | one process per card (two runs) | 7,049-7,058 | 2,202-2,207 | 198-199 | 6,676-6,680 |
+  | stock NCCL, one process tree, RTX 3090 first (two runs) | 7,115-7,119 | 2,205-2,206 | 199 | 6,726-6,731 |
+  | stock NCCL, one process tree, the V100 first | 7,118 | 2,197 | 198 | 6,731 |
+  | stock NCCL, one process per card (two runs) | 7,049-7,058 | 2,202-2,207 | 198-199 | 6,676-6,680 |
+  | **the fork, one process tree** (two runs) | **8,229-8,232 (+15.6 %)** | **2,358-2,361 (+7.0 %)** | 198 | **7,722-7,723 (+14.8 %)** |
+  | the fork, one process per card | 8,155 | 2,375 | 198 | 7,657 |
+
+  The fork against stock NCCL in the same layout; the fork's runs with DRMShare's `nvidia-drm` in, which caps the RTX
+  3090 at 250 W here, as in every fork run on this page (stock NCCL ran at 350 W; one process per card gave stock NCCL
+  the same speed at 250 W on 2026-11-29). The fork read across in both directions ("reading across 5.50 GB/s: read
+  mode", every rank pulling), its answers identical to stock NCCL's in the same layout, all four workloads.
 
   No kernel refused, no Xid. Prefill and one-stream answers the same in all five. At batch 32 and in the mixed
   workload vLLM's own start answers differently from one process per card, and differently again with the V100 first,
@@ -141,11 +148,8 @@ below; [how](../nccl.md#with-volta-forevers-main-one-process)):
   2,171 tokens/s for 32 requests at once (`tools/vllm-volta serve`: 2,179). With `VF_AUDIT_MAP` alone (no
   `LD_PRELOAD`, no `VLLM_NCCL_SO_PATH`) both ranks loaded the CUDA 12 NCCL: ready in 78 seconds, 2,152 tokens/s. With no
   NCCL setting at all vLLM loaded its own CUDA 13 NCCL 2.30.7, which volta-forever handed to the driver as PTX: the
-  server answered after 870 seconds (the driver compiling), then at the same speed.
-- **The fork in one process tree** was measured with our patch of v0.1.6 (2026-11-29; the patch that #27 reported,
-  which volta-forever's fix replaced): prefill 8,229-8,232 tokens/s against 7,118-7,119 for stock NCCL in the same
-  layout (+15.6 %), decode at batch 32 2,368-2,373 against 2,207 (+7.4 %), one stream level. With volta-forever's
-  `main` it is not measured yet.
+  server answered after 870 seconds (the driver compiling), then at the same speed. With the fork: ready in 51
+  seconds, the same answers, **2,326 tokens/s for 32 requests at once (+7.1 %)**.
 
 **One process per card, volta-forever v0.1.6:** tested 2026-11-29 on the V100 + RTX 3090 of the B550 above (both on CPU ports of the split slot), NVIDIA's closed 580.178.04, volta-forever v0.1.6 (`3acad54`, built from source), vLLM 0.34 with its CUDA 13 PyTorch:
 

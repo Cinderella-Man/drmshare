@@ -279,10 +279,10 @@ beside a newer card, how vLLM starts depends on the volta-forever you have:
 
 Both tested on the V100 + RTX 3090 (both on CPU ports of a split slot), NVIDIA's closed 580.178.04, vLLM 0.34 with its
 CUDA 13 PyTorch: volta-forever's `main` at `2cd5e9b` on 2026-12-01, v0.1.6 (`3acad54`) on 2026-11-29
-([results](results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever): with `main`, stock NCCL in one process tree as
-fast as one process per card or about 1 % faster; the fork in one process tree measured so far with our patch of
-v0.1.6, +15.6 % on prompts). The fork's pair check and read mode work as they do otherwise: vLLM's workers are a
-process per card either way.
+([results](results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever): with `main`, one process tree as fast as one
+process per card, prefill about 1 % faster; the fork in it +15.6 % on prompts and +7 % at batch-32 decode and in
+`vllm serve` against stock NCCL, the same answers). The fork's pair check and read mode work as they do otherwise:
+vLLM's workers are a process per card either way.
 
 Not usable: vLLM's batch-invariant mode, far too slow on the V100 through the layer. Not tried: volta-forever's
 `VF_TRITON_TC=1`, larger models, two V100s (volta-forever's own tests ran SGLang on two).

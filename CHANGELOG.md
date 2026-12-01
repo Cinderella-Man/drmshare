@@ -11,9 +11,9 @@ and these pages. The guides describe the current state only; the dates live here
   broke cuBLAS on the newer card), so vLLM's own start runs every card through `vf`, with the NCCL given by
   `VF_AUDIT_MAP` alone. Tested at `2cd5e9b` on the V100 + RTX 3090 with stock NCCL: as fast as one process per card,
   prefill about 1 % faster, `vf vllm serve --tensor-parallel-size 2` too
-  ([results](docs/results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)). The fork in one process tree is
-  measured so far with our patch of v0.1.6 (+15.6 % on prompts). `tools/vllm-volta` stays for the release v0.1.6; it
-  says so, and so do `which-setup.py` and the which-setup picture.
+  ([results](docs/results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)). The fork in one process tree, the
+  same day: +15.6 % on prompts, +7 % at batch-32 decode and in `vllm serve` against stock NCCL, the same answers.
+  `tools/vllm-volta` stays for the release v0.1.6; it says so, and so do `which-setup.py` and the which-setup picture.
 
 ## 2026-11-30
 
