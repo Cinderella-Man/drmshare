@@ -183,8 +183,8 @@ CUDA programs reach VRAMShare through an NCCL fork: a drop-in `libnccl.so.2` wit
 change. Get it once:
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-drmshare.2
-A=nccl-vramshare-2.32.7-44bb010-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-44bb010-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.1
+A=nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz

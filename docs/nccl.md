@@ -46,22 +46,22 @@ programs with one process per GPU need a few more things:
 
 The fork is pinned here as `tools/nccl-vramshare`:
 [Cinderella-Man/nccl-vramshare](https://github.com/Cinderella-Man/nccl-vramshare), branch `2.32.7-vramshare`. That is
-NVIDIA's `v2.32.7-1` tag plus sixteen commits. What each one added is in the [changelog](../CHANGELOG.md).
+NVIDIA's `v2.32.7-1` tag plus eighteen commits. What each one added is in the [changelog](../CHANGELOG.md).
 
 **Download it.** The fork's [releases](https://github.com/Cinderella-Man/nccl-vramshare/releases) carry the library built from that commit with every collective, in two builds:
 
 | Archive | GPU code for | Driver |
 |---|---|---|
-| `nccl-vramshare-2.32.7-44bb010-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
-| `nccl-vramshare-2.32.7-44bb010-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+| `nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: sm_50 (GTX 750 Ti, GTX 9xx), sm_60 and sm_61 (Pascal), sm_70 (Tesla V100), sm_75 (Turing), sm_80 and sm_86 (Ampere), sm_89 (Ada). Newer cards (Hopper, Blackwell) run its PTX, compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
 
 - With a Maxwell, Pascal or Volta card in the set, take the CUDA 12 build. CUDA 13 dropped them.
 - With Turing or newer cards only, either build works. Only the CUDA 13 one has Blackwell's code.
 - Both run on x86_64 Linux with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12 and newer.
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-drmshare.2
-A=nccl-vramshare-2.32.7-44bb010-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-44bb010-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.1
+A=nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
