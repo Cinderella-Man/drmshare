@@ -81,12 +81,16 @@ def sysread(path, default=''):
 
 def vramshare_boot():
     """VRAMShare's boot install (its scripts/vramshare-boot): None if it is not installed, else whether the running kernel
-    has its line in /etc/depmod.d/zz-vramshare.conf with the option on in /etc/modprobe.d/vramshare.conf."""
-    conf, opt = sysread('/etc/depmod.d/zz-vramshare.conf'), sysread('/etc/modprobe.d/vramshare.conf')
-    if not conf and not opt:
+    has its line in /etc/depmod.d/zz-vramshare.conf with the option on in /etc/modprobe.d/vramshare.conf. An install
+    from before the rename (drmshare-boot: zz-drmshare.conf, drmshare.conf, updates/drmshare) counts the same."""
+    for name in ('vramshare', 'drmshare'):
+        conf, opt = sysread(f'/etc/depmod.d/zz-{name}.conf'), sysread(f'/etc/modprobe.d/{name}.conf')
+        if conf or opt:
+            break
+    else:
         return None
     field = '^' + re.sub(r'([.+*?(){}|$])', r'[\1]', os.uname().release) + '$'
-    line = any(l.split() == ['override', 'nvidia-drm', field, 'updates/vramshare'] for l in conf.splitlines())
+    line = any(l.split() == ['override', 'nvidia-drm', field, f'updates/{name}'] for l in conf.splitlines())
     return line and 'options nvidia-drm peer_vidmem_dmabuf=1' in opt.splitlines()
 
 
