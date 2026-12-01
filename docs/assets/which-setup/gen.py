@@ -62,7 +62,7 @@ INFERENCE = ('<div class="half"><h4>INFERENCE</h4><div class="for">llama.cpp, vL
              num('same to +7 %', 'writing the answer<br>(its small messages still go through RAM)', same=True) +
              num('identical', 'answers, token for token<br>(same as plain NCCL)') + '</div>'
              '<div class="what">vLLM\'s own builds have no code for Volta: on a Tesla V100 it runs through '
-             '<b style="white-space:nowrap">volta-forever</b> (github.com/nbald/volta-forever), with one process per card. Pascal and older cards: '
+             '<b style="white-space:nowrap">volta-forever</b> (github.com/nbald/volta-forever): built from its main, all cards in one process; its v0.1.6, one process per card. Pascal and older cards: '
              'no vLLM, use llama.cpp.</div></div>')
 TRAINING = ('<div class="half"><h4>TRAINING</h4><div class="for">PyTorch DDP, torchrun: gradients summed across the cards</div>'
             '<div class="nums">' +

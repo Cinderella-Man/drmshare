@@ -604,7 +604,8 @@ def main():
         if t.get('vllm') and 'Volta' in gens:
             print(f'  [!] vLLM {t["vllm"]} in {py}: vLLM\'s own builds have no Volta code; on the V100 it runs '
                   'through volta-forever (github.com/nbald/volta-forever)' +
-                  (', one process per card beside a newer one: tools/vllm-volta (next to this script) starts them'
+                  (': built from its main, every card in one process (vf vllm serve ...); with its v0.1.6, one '
+                   'process per card, which tools/vllm-volta (next to this script) starts'
                    if len(gens) > 1 else '') + '; or use llama.cpp')
         if not ok and torch_cmd is None:
             idx = 'cu126' if old else None
@@ -858,8 +859,10 @@ def main():
     if 'Volta' in gens:
         notes.append('vLLM on a V100: its own builds have no Volta code; it runs through volta-forever '
                      '(github.com/nbald/volta-forever)' +
-                     (', one process per card beside a newer card (volta-forever v0.1.6 breaks cuBLAS on the newer '
-                      'one): tools/vllm-volta (next to this script) starts them, for vllm serve or your own program.'
+                     (' beside a newer card: built from its main (since c37caa2), every card in one process '
+                      '(VF_AUDIT_MAP=libnccl.so.2=<the NCCL> vf vllm serve ... --tensor-parallel-size N); its release '
+                      'v0.1.6 breaks cuBLAS on the newer card, so with it one process per card: tools/vllm-volta '
+                      '(next to this script) starts them, for vllm serve or your own program.'
                       if len(gens) > 1 else ': vf vllm serve ...'))
     if [a for a in gens if a in ('Pascal', 'Maxwell')]:
         notes.append('No vLLM on Pascal or Maxwell cards (not even through volta-forever, which is for Volta): llama.cpp.')

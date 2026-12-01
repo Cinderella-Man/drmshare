@@ -40,8 +40,9 @@ For the fork, a downloaded release does as well as a build (step 1 of docs/nccl.
 
 - **PyTorch** for `ddp_bench.py` and `train_gpt.py`: any recent build in a virtual environment (2.14 and 2.15 were
   used; a Tesla V100 needs a CUDA 12 build). The wrappers call `torchrun` from `PATH`, or `TORCHRUN=<venv>/bin/torchrun`.
-- **vLLM** for `vllm_ab.py` (0.34 was used; a Tesla V100 only through volta-forever, one process per card:
-  `--external-launcher` under [tools/vllm-volta](../vllm-volta), [docs/nccl.md](../../docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)): its Python in
+- **vLLM** for `vllm_ab.py` (0.34 was used; a Tesla V100 only through volta-forever: built from its `main`, the whole
+  run under `vf`; with its v0.1.6, one process per card, `--external-launcher` under [tools/vllm-volta](../vllm-volta);
+  [docs/nccl.md](../../docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)): its Python in
   `VLLM_PYTHON`, a model directory in `VLLM_MODEL` (the published numbers: Qwen2.5-1.5B-Instruct).
 - **DRMShare's `nvidia-drm`** loaded with `peer_vidmem_dmabuf=1` for the fork's runs; the user in the `render` group.
 - Logs go to `RUNS` (default `./runs`).

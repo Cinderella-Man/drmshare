@@ -8,7 +8,12 @@
 # on one. Its release v0.1.6 breaks cuBLAS in any process that runs on a newer card (also when that card is alone in
 # the process; https://github.com/nbald/volta-forever/issues/27), so a machine with a V100 and a newer card needs a
 # process per card, each with its own environment: the V100's through volta-forever, the others natively. This
-# script starts them:
+# script starts them.
+#
+# volta-forever's main (built from source, since c37caa2 of 2026-11-30) fixes that: there every card runs through `vf`
+# in one process tree, and vLLM's own start needs no script (tested at 2cd5e9b on a V100 + RTX 3090):
+#   VF_AUDIT_MAP=libnccl.so.2=<the NCCL> CUDA_DEVICE_MAX_CONNECTIONS=1 vf vllm serve <model> --tensor-parallel-size 2 ...
+# This script is for v0.1.6 (it works with main too). What it does:
 #
 #   - each process sees only its own GPU (CUDA_VISIBLE_DEVICES, numbers as nvidia-smi counts them);
 #   - the Volta cards' processes run through volta-forever's `vf`, the others natively;

@@ -246,7 +246,8 @@ parallelism and `mpirun` run it. Nothing changes in the program, and the setting
     explicit.
   - vLLM's own builds have no code for a Tesla V100 (sm_70): 0.33 and newer come for CUDA 13 only, and its CUDA 12.9
     builds left Volta out too. On a V100 it runs through volta-forever
-    ([below](#vllm-on-a-tesla-v100-through-volta-forever)). Pascal and older cards run no vLLM.
+    ([below](#vllm-on-a-tesla-v100-through-volta-forever)): its `main` in one process, its release v0.1.6 one process
+    per card. Pascal and older cards run no vLLM.
   - A Turing card beside an Ampere one (RTX 2060 + RTX 3090) needs `--dtype float16`, since Turing has no bf16. It also
     needs `--attention-backend TRITON_ATTN`. Otherwise vLLM picks FlashAttention from the first card, the Turing card's
     worker fails ("FlashAttention only supports Ampere GPUs"), and the engine waits forever.
@@ -268,14 +269,63 @@ parallelism and `mpirun` run it. Nothing changes in the program, and the setting
 ### vLLM on a Tesla V100, through volta-forever
 
 vLLM's own builds have no V100 code. [volta-forever](https://github.com/nbald/volta-forever) runs them on a V100: it
-is a layer in front of NVIDIA's `libcuda` that adapts CUDA 13 programs' GPU code for Volta when they load it. Tested
-with volta-forever v0.1.6 (`3acad54`, built from source) and vLLM 0.34 with its CUDA 13 PyTorch.
+is a layer in front of NVIDIA's `libcuda` that adapts CUDA 13 programs' GPU code for Volta when they load it. With a V100
+beside a newer card, how vLLM starts depends on the volta-forever you have:
 
-Run one process per card, with volta-forever only in the V100's. Version 0.1.6 breaks cuBLAS in any process that runs
-on a newer card, with `CUBLAS_STATUS_INTERNAL_ERROR`. That happens also with the RTX 3090 alone in the process: the
-machine code cuBLAS loads for the newer card is replaced by code for the V100. It is reported with a fix
-([nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27)). So vLLM's own start, one environment for
-all its workers, fails.
+- **Its `main`, built from source (since `c37caa2`, 2026-11-30): one process tree, vLLM's own start**, every card
+  through volta-forever ([below](#with-volta-forevers-main-one-process)).
+- **Its release v0.1.6: one process per card**, volta-forever only in the V100's, started by
+  [tools/vllm-volta](../tools/vllm-volta) ([below](#with-volta-forever-v016-one-process-per-card)).
+
+Both tested on the V100 + RTX 3090 (both on CPU ports of a split slot), NVIDIA's closed 580.178.04, vLLM 0.34 with its
+CUDA 13 PyTorch: volta-forever's `main` at `2cd5e9b` on 2026-12-01, v0.1.6 (`3acad54`) on 2026-11-29
+([results](results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever): with `main`, stock NCCL in one process tree as
+fast as one process per card or about 1 % faster; the fork in one process tree measured so far with our patch of
+v0.1.6, +15.6 % on prompts). The fork's pair check and read mode work as they do otherwise: vLLM's workers are a
+process per card either way.
+
+Not usable: vLLM's batch-invariant mode, far too slow on the V100 through the layer. Not tried: volta-forever's
+`VF_TRITON_TC=1`, larger models, two V100s (volta-forever's own tests ran SGLang on two).
+
+#### With volta-forever's main: one process
+
+Version 0.1.6 breaks cuBLAS on the newer card ([below](#with-volta-forever-v016-one-process-per-card)). Its `main`
+fixes that ([nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27)): in a process with a V100 and a
+newer card, a library keeps each card's own code, and the driver picks per card. Build it as its author gives it
+([its README](https://github.com/nbald/volta-forever#build-and-test): Rust 1.88 or later and GCC; `fetch-all.sh redist`
+downloads NVIDIA's CUDA 12.9.2 and 13.5.0 libraries, about 12 GB):
+
+```bash
+git clone https://github.com/nbald/volta-forever && cd volta-forever
+scripts/build.sh && scripts/fetch-all.sh redist && scripts/build-forwarders.sh && scripts/vf doctor
+```
+
+Then start vLLM through its `scripts/vf` (link it into `PATH` as `vf`), all cards in one process tree:
+
+```bash
+export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304 CUDA_DEVICE_MAX_CONNECTIONS=1
+export VF_AUDIT_MAP=libnccl.so.2=$NCCL_DIR/lib/libnccl.so.2
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1,2    # the RTX 3090 (GPU 1) and the V100 (GPU 2)
+# an OpenAI-compatible server on port 8000
+vf vllm serve Qwen/Qwen2.5-1.5B-Instruct --tensor-parallel-size 2 \
+  --dtype float16 --attention-backend TRITON_ATTN --disable-custom-all-reduce
+# or your own program, with LLM(..., tensor_parallel_size=2)
+vf python offline.py
+```
+
+- `VF_AUDIT_MAP` gives every process of the tree the fork, step 1's CUDA 12 build with code for both cards, in place
+  of the CUDA 13 NCCL that PyTorch and vLLM bring. Under `vf` it is the one setting needed: `LD_PRELOAD` and
+  `VLLM_NCCL_SO_PATH` change nothing there. A CUDA 12 NCCL is needed: vLLM's own CUDA 13 one has no V100 code, so
+  volta-forever hands it to the driver as PTX, which the driver compiled for 14 minutes before the server answered.
+- `CUDA_DEVICE_MAX_CONNECTIONS=1` for the V100 ([above](#what-it-needs-beyond-the-one-process-setup)).
+- The cards in either order: the V100 first or last gave the same speed.
+
+#### With volta-forever v0.1.6: one process per card
+
+Version 0.1.6 breaks cuBLAS in any process that runs on a newer card, with `CUBLAS_STATUS_INTERNAL_ERROR`. That happens
+also with the RTX 3090 alone in the process: the machine code cuBLAS loads for the newer card is replaced by code for
+the V100 ([nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27), fixed on its `main`, above). So
+vLLM's own start, one environment for all its workers, fails.
 
 [tools/vllm-volta](../tools/vllm-volta) starts a process per card instead. Each process sees only its own card, the
 V100's through volta-forever, and every one uses the same NCCL:
@@ -302,11 +352,6 @@ tools/vllm-volta --gpus 1,2 --nccl $NCCL_DIR run python offline.py
   benchmark in that form.
 - With a V100 among the cards it sets `CUDA_DEVICE_MAX_CONNECTIONS=1`. The other ranks' output goes to
   `vllm-volta-logs/`. When one process fails the others are stopped, and Ctrl-C stops all.
-
-The fork's pair check and read mode work across the processes as they do otherwise.
-
-Not usable: vLLM's batch-invariant mode, far too slow on the V100 through the layer. Not tried: volta-forever's
-`VF_TRITON_TC=1`, larger models, two V100s (volta-forever's own tests ran SGLang on two).
 
 ### Limits with one process per GPU
 

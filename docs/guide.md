@@ -250,8 +250,10 @@ torchrun --nproc_per_node=2 train.py
 Check that it is used: `NCCL_DEBUG=INFO` prints `NCCL version 2.32.7`, not the wheel's, and `via DRM` lines.
 
 - **With a Tesla V100**, also set `CUDA_DEVICE_MAX_CONNECTIONS=1`. Without it the fork's copies on a V100 slow down.
-- **vLLM on a Tesla V100** needs volta-forever and one process per card: [tools/vllm-volta](../tools/vllm-volta) starts
-  them ([how](nccl.md#vllm-on-a-tesla-v100-through-volta-forever)).
+- **vLLM on a Tesla V100** runs through volta-forever ([how](nccl.md#vllm-on-a-tesla-v100-through-volta-forever)).
+  Built from its `main`, in one process: `VF_AUDIT_MAP=libnccl.so.2=$NCCL_DIR/lib/libnccl.so.2 vf vllm serve ...
+  --tensor-parallel-size 2`. With its release v0.1.6, one process per card, which
+  [tools/vllm-volta](../tools/vllm-volta) starts.
 - **vLLM with a Turing card beside an Ampere one** needs `--dtype float16 --attention-backend TRITON_ATTN`.
 
 Everything else these programs need, containers included:

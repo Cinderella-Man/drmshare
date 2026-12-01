@@ -3,6 +3,18 @@
 What changed when, newest first: DRMShare's `nvidia-drm` change, the NCCL fork, llama.cpp-drmshare, the boot install
 and these pages. The guides describe the current state only; the dates live here.
 
+## 2026-12-01
+
+- **vLLM on a Tesla V100 beside a newer card, in one process, with volta-forever's `main`**
+  ([nccl.md](docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)): volta-forever fixed on its `main` (since
+  `c37caa2`) the bug we reported, [nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27) (v0.1.6
+  broke cuBLAS on the newer card), so vLLM's own start runs every card through `vf`, with the NCCL given by
+  `VF_AUDIT_MAP` alone. Tested at `2cd5e9b` on the V100 + RTX 3090 with stock NCCL: as fast as one process per card,
+  prefill about 1 % faster, `vf vllm serve --tensor-parallel-size 2` too
+  ([results](docs/results/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)). The fork in one process tree is
+  measured so far with our patch of v0.1.6 (+15.6 % on prompts). `tools/vllm-volta` stays for the release v0.1.6; it
+  says so, and so do `which-setup.py` and the which-setup picture.
+
 ## 2026-11-30
 
 - **These pages reorganised by reader**: a short README, one [setup guide](docs/guide.md) from the BIOS to the program

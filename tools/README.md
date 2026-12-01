@@ -4,8 +4,9 @@ The programs the guides use, and the pinned code.
 
 - [`which-setup.py`](which-setup.py): which setup fits the cards in this machine. It asks the questions of the
   README's picture as one command.
-- [`vllm-volta`](vllm-volta): vLLM tensor parallelism with a Tesla V100 beside newer cards. It starts a process per
-  card, the V100's through volta-forever, for `vllm serve` or your own program
+- [`vllm-volta`](vllm-volta): vLLM tensor parallelism with a Tesla V100 beside newer cards, for volta-forever's
+  release v0.1.6. It starts a process per card, the V100's through volta-forever, for `vllm serve` or your own
+  program. volta-forever's `main` needs no script: vLLM's own start, every card through `vf`
   ([nccl.md](../docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)).
 - [`p2p_dmabuf.cpp`](p2p_dmabuf.cpp): the Vulkan test. It shares memory, copies both ways and checks every word.
 - [`staged_baseline.cu`](staged_baseline.cu): CUDA through host RAM, the baseline.
