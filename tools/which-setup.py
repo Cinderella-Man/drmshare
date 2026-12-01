@@ -841,6 +841,7 @@ def main():
             print(f'  {mark(bool(fork))} the NCCL fork, built for your cards ({VRAMSHARE}/blob/main/docs/nccl.md, '
                   f'step 1)' + (f': {fork} (from LD_PRELOAD / LD_LIBRARY_PATH)' if fork else '') + ', then:')
             print('            export NCCL_VRAMSHARE_TRANSPORT=1 NCCL_VRAMSHARE_SPLIT_BYTES=4194304')
+            print('            export NCCL_VRAMSHARE_DIRECT=1     # drivers 580 (closed) and 615: small calls card to card too')
             print('            export LD_PRELOAD=<fork>/build/lib/libnccl.so.2   # PyTorch and vLLM bring their own NCCL')
             print('            export VLLM_NCCL_SO_PATH=$LD_PRELOAD                # vLLM only')
             print('  The fork checks every pair before using it (a pair that fails goes through system RAM) and picks '
