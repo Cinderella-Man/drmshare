@@ -1,9 +1,9 @@
-# DRMShare on driver 580: a Tesla V100, Pascal or Maxwell card beside another generation
+# VRAMShare on driver 580: a Tesla V100, Pascal or Maxwell card beside another generation
 
 <a id="volta--ampere-memory-sharing-between-a-tesla-v100-and-an-rtx-3090"></a>
-This page sets up DRMShare for cards that need NVIDIA's closed driver 580: a Tesla V100 (Volta), a Pascal card or a
+This page sets up VRAMShare for cards that need NVIDIA's closed driver 580: a Tesla V100 (Volta), a Pascal card or a
 Maxwell card, beside a card of another generation. CUDA refuses peer access between two generations:
-`nvidia-smi topo -p2p` says `NS`. The P2P guide's patched driver cannot run these cards either. DRMShare's option in
+`nvidia-smi topo -p2p` says `NS`. The P2P guide's patched driver cannot run these cards either. VRAMShare's option in
 `nvidia-drm` lets each card copy straight into the other's memory instead. It touches no NVIDIA binary.
 
 The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
@@ -59,7 +59,7 @@ NVIDIA's open `580.178.04` `nvidia-drm` is the closed package's, file for file, 
 shipped, as a normal driver install does. Only `nvidia-drm.ko` is used.
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-580
 cp -a /usr/src/nvidia-580.178.04 ~/nv580-src
 cp tools/open-gpu-kernel-modules-580/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} ~/nv580-src/nvidia-drm/
@@ -97,7 +97,7 @@ card. GPU numbers follow the PCI bus order, as `nvidia-smi` counts them. The fir
 
 ```bash
 sudo apt install -y libvulkan-dev
-cd ~/drmshare/tools
+cd ~/vramshare/tools
 g++ -O2 -std=c++17 p2p_dmabuf.cpp -o p2p_dmabuf -lvulkan
 ./p2p_dmabuf 0 1 64
 ./p2p_dmabuf 1 0 64
@@ -155,21 +155,21 @@ Vulkan backend does that all-reduce through host RAM. Each card writes its part 
 the other reads it back over PCIe.
 
 The copy pinned here as `tools/llama.cpp` adds an opt-in `GGML_VK_ALLREDUCE_P2P=1`. Each card's receive buffer then
-lives in its own video memory, shared with the other card through DRMShare. Each card writes its part straight into
+lives in its own video memory, shared with the other card through VRAMShare. Each card writes its part straight into
 the other's memory, one PCIe trip instead of two, then adds locally. The synchronisation and slot-reuse rules are
 upstream's, so the arithmetic is identical. It needs V3's option.
 
-- The change is one commit, [`ab88444`](https://github.com/Cinderella-Man/llama.cpp-drmshare/commit/ab884449db7e416625f001d901155aff13d14ff9),
+- The change is one commit, [`ab88444`](https://github.com/Cinderella-Man/llama.cpp-vramshare/commit/ab884449db7e416625f001d901155aff13d14ff9),
   on top of upstream's `0ce7f213`: 233 lines in five files of `ggml/src/ggml-vulkan`, on the branch
   `vk-allreduce-shared-vram`.
 - A second commit, `4edab03`, releases ggml-vulkan's devices at exit. That avoids a crash at exit on driver 615
   ([benchmarks/llama](../benchmarks/llama/README.md#llama-bench-crashes-at-exit-on-driver-615)).
 - Four later commits are for llama.cpp's CUDA backend. They change nothing unless their settings are on
-  ([nccl.md](nccl.md#faster-llamacpp-drmshares-tensor-parallel-changes)).
+  ([nccl.md](nccl.md#faster-llamacpp-vramshares-tensor-parallel-changes)).
 
 ```bash
 sudo apt install -y glslc spirv-headers glslang-tools libvulkan-dev cmake build-essential
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/llama.cpp
 cd tools/llama.cpp
 cmake -B build-vk -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF
@@ -210,7 +210,7 @@ lost ([results](results/llama-vulkan.md)).
 ## Undo
 
 - Reboot: the stock `nvidia-drm` loads again, and the crash settings of V3 are gone. With the boot install:
-  `sudo drmshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
+  `sudo vramshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
 - Back to the P2P guide's driver 615: remove the 580 packages (`apt-mark unhold`, `apt purge`) and install the 615
   packages again as in [dmabuf-615.md D0](dmabuf-615.md#d0-install-driver-6157109).
   `~/nvidia-packages-before-580.txt` lists what was there.

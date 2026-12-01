@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vLLM tensor parallelism with a chosen NCCL, for the nccl-drmshare fork's multi-process work.
+"""vLLM tensor parallelism with a chosen NCCL, for the nccl-vramshare fork's multi-process work.
 
   vllm_ab.py <model dir> <output json> [--tp 2] [--eager] [--prompts 48] [--words 1500] [--max-tokens 64]
   vllm_ab.py <model dir> <output json> --suite [--dtype float16]   (prefill, decode at batch 32 and 1, mixed: one start)

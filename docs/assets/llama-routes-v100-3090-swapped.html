@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><title>V100 + RTX 3090: which card goes in the x16 slot?</title><style>
+html,body{margin:0;background:#ffffff}
+body{zoom:2;font-family:"Ubuntu Sans","Noto Sans","Liberation Sans","DejaVu Sans",sans-serif;-webkit-font-smoothing:antialiased}
+.doc{width:1000px;box-sizing:border-box;padding:28px 32px 22px;color:#1f1e1c}
+.title{font-size:21px;font-weight:600;margin:0 0 4px}
+.sub{font-size:13px;color:#5f5e5a;margin:0 0 16px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-weight:600;font-size:12.5px;color:#5f5e5a;text-align:left;padding:7px 9px;border-bottom:1.5px solid #b4b2a9}
+th.grp{text-align:center;color:#1f1e1c;border-bottom:1px solid #d6d4cc;line-height:1.35}
+th.grp span{display:block;font-weight:400;color:#5f5e5a}
+td{padding:8px 9px;border-bottom:1px solid #e6e5df;font-size:14px;vertical-align:middle}
+.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sep{border-right:1px solid #e6e5df}
+.best td{background:#eef6e6}
+.up{color:#3f8a2c} .down{color:#c0392b}
+.foot{margin-top:12px;font-size:12px;color:#5f5e5a;line-height:1.5}
+</style></head><body><div class="doc" id="doc">
+<div class="title">Tesla V100 + RTX 3090: which card goes in the x16 slot?</div>
+<div class="sub">Qwen3.8-27B Q8_0, llama-bench <span style="font-family:monospace">-sm tensor</span>, tokens per second, 2048-token prompt &middot; generation &middot; NVIDIA's closed driver 580</div>
+<table><colgroup><col style="width:4%"><col style="width:36%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:20%"></colgroup>
+<tr><th></th><th></th><th class="grp sep" colspan="2">V100 x4, RTX 3090 x16<span>published layout</span></th><th class="grp sep" colspan="2">RTX 3090 x4, V100 x16<span>swapped layout</span></th><th class="grp" rowspan="2">Change<span>prompt &middot; generation</span></th></tr>
+<tr><th>#</th><th>Route</th><th class="n">Prompt</th><th class="n sep">Gen.</th><th class="n">Prompt</th><th class="n sep">Gen.</th></tr>
+<tr><td>1</td><td>Vulkan, through host RAM</td><td class="n">347</td><td class="n sep">27.9</td><td class="n">474</td><td class="n sep">30.2</td><td class="n"><span class="up">+37 %</span> &middot; <span class="up">+8 %</span></td></tr><tr><td>2</td><td>Vulkan + VRAMShare</td><td class="n">412</td><td class="n sep">28.9</td><td class="n">388</td><td class="n sep">30.3</td><td class="n"><span class="down">−6 %</span> &middot; <span class="up">+5 %</span></td></tr><tr><td>3</td><td>CUDA, llama.cpp's own all-reduce</td><td class="n">647</td><td class="n sep">34.7</td><td class="n">787</td><td class="n sep"><b>36.2</b></td><td class="n"><span class="up">+22 %</span> &middot; <span class="up">+4 %</span></td></tr><tr><td>4</td><td>CUDA + NCCL (through host RAM)</td><td class="n">720</td><td class="n sep">33.2</td><td class="n">878</td><td class="n sep">35.2</td><td class="n"><span class="up">+22 %</span> &middot; <span class="up">+6 %</span></td></tr><tr><td>5</td><td>CUDA + NCCL fork (VRAMShare transport)</td><td class="n">932</td><td class="n sep">33.1</td><td class="n">926</td><td class="n sep">35.2</td><td class="n">−1 % &middot; <span class="up">+6 %</span></td></tr><tr><td>6</td><td>CUDA + NCCL + llama.cpp speed-ups, -ts 3/1</td><td class="n">974-984</td><td class="n sep">33.8</td><td class="n">992-1,037</td><td class="n sep">31.6</td><td class="n"><span class="up">+4 %</span> &middot; <span class="down">−7 %</span></td></tr><tr><td>7</td><td>the same with the NCCL fork</td><td class="n"><b>1,017-1,028</b></td><td class="n sep">33.7</td><td class="n">1,033-1,040</td><td class="n sep">31.6</td><td class="n">+1 % &middot; <span class="down">−6 %</span></td></tr><tr class=best><td>8</td><td>llama.cpp speed-ups, -ts 3/2</td><td class="n">925</td><td class="n sep"><b>37.3</b></td><td class="n"><b>1,035-1,040</b></td><td class="n sep"><b>36.2</b></td><td class="n"><span class="up">+12 %</span> &middot; <span class="down">−3 %</span></td></tr>
+</table>
+<div class="foot">The x4 slot is a PCIe 3.0 x4 chipset slot (about 3.3 GB/s each way). Swapped, every route through host RAM speeds up: the V100, the slower card, moves its data over x16.
+Card-to-card routes (2, 5, 7) still cross the x4 link, so they gain nothing, and the NCCL fork's lead shrinks to 5 % or less. Same scripts, builds and settings; ranges are two rounds;
+perplexity identical in every NCCL comparison. Code: github.com/Cinderella-Man/vramshare, nccl-vramshare, llama.cpp-vramshare.</div>
+</div></body></html>

@@ -1,6 +1,6 @@
 # Results: copies between two cards
 
-DRMShare's copy test on every pair and driver, every word checked.
+VRAMShare's copy test on every pair and driver, every word checked.
 
 ## Every driver, one table
 
@@ -177,7 +177,7 @@ The default driver load (the GSP on for the two newer cards), 64 MiB, every word
 
 All four directions at once for 60 seconds, 64 MiB blocks with random pauses: **0 wrong in 47.9 GB checked** (0.90 +
 1.95 GB/s on the 3090 pair, 0.17 + 0.20 GB/s on the 1650 SUPER pair), nothing in the kernel log. The first TU116 with
-DRMShare: it works, at whatever its link carries.
+VRAMShare: it works, at whatever its link carries.
 
 **The same three cards on CPU lanes** (the board rebuilt the same day with a x16 -> 4 x x4 Gen 3 bifurcation splitter
 in the CPU slot, the board's lane setting x4x4x4x4 and its speed Gen3; with the defaults the board found no card behind

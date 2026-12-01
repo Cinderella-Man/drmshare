@@ -1,9 +1,9 @@
-# nccl-drmshare @VERSION@ built with CUDA @CUDA@ (@ARCH@)
+# nccl-vramshare @VERSION@ built with CUDA @CUDA@ (@ARCH@)
 
-NVIDIA's NCCL @VERSION@ with one more transport: DRMShare's memory sharing between GPUs that CUDA cannot pair (a
-Tesla V100 with an RTX 3090, say). Built from [Cinderella-Man/nccl-drmshare](https://github.com/Cinderella-Man/nccl-drmshare),
-commit `@COMMIT_FULL@`. Without the `NCCL_DRMSHARE_` settings it behaves as NCCL @VERSION@. The guide, with results
-and every setting: [DRMShare's docs/nccl.md](https://github.com/Cinderella-Man/drmshare/blob/main/docs/nccl.md).
+NVIDIA's NCCL @VERSION@ with one more transport: VRAMShare's memory sharing between GPUs that CUDA cannot pair (a
+Tesla V100 with an RTX 3090, say). Built from [Cinderella-Man/nccl-vramshare](https://github.com/Cinderella-Man/nccl-vramshare),
+commit `@COMMIT_FULL@`. Without the `NCCL_VRAMSHARE_` settings it behaves as NCCL @VERSION@. The guide, with results
+and every setting: [VRAMShare's docs/nccl.md](https://github.com/Cinderella-Man/vramshare/blob/main/docs/nccl.md).
 EXPERIMENTAL, as the guide says.
 
 ## Which build
@@ -15,23 +15,23 @@ EXPERIMENTAL, as the guide says.
 - Linux on x86_64 with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12 and newer.
 - @DRIVER@
 - The Vulkan loader, even with the transport off (the library links `libvulkan.so.1`): `sudo apt install libvulkan1`.
-- For memory sharing between the cards: DRMShare's `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, NVIDIA's Vulkan
+- For memory sharing between the cards: VRAMShare's `nvidia-drm` loaded with `peer_vidmem_dmabuf=1`, NVIDIA's Vulkan
   driver on every card, and your user in the `render` group
-  ([what you need](https://github.com/Cinderella-Man/drmshare/blob/main/docs/nccl.md#what-you-need)).
+  ([what you need](https://github.com/Cinderella-Man/vramshare/blob/main/docs/nccl.md#what-you-need)).
 
 ## Use
 
 ```bash
 tar xf @NAME@.tar.xz
 NCCL=$PWD/@NAME@
-export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
+export NCCL_VRAMSHARE_TRANSPORT=1 NCCL_VRAMSHARE_SPLIT_BYTES=4194304
 ```
 
 - **llama.cpp**: build it against this NCCL, `cmake -B build -DGGML_CUDA=ON -DNCCL_ROOT=$NCCL` (CMake prints
   `Found NCCL`), and run with `LD_LIBRARY_PATH=$NCCL/lib`.
 - **PyTorch** (`torchrun`, DDP): `export LD_PRELOAD=$NCCL/lib/libnccl.so.2` (PyTorch brings its own NCCL otherwise).
 - **vLLM**: the same, plus `export VLLM_NCCL_SO_PATH=$NCCL/lib/libnccl.so.2`.
-- **Check** with `NCCL_DEBUG=INFO`: `NCCL version @VERSION@+cuda@CUDA_MM@` (not your program's own NCCL) and `via DRM`
+- **Check** with `NCCL_DEBUG=INFO`: `NCCL version @VERSION@+cuda@CUDA_MM@` (not your program's own NCCL) and `via VRAM`
   for the pairs that go through memory sharing. `via SHM` means host memory.
 
 ## Files
@@ -44,5 +44,5 @@ export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
 | `BUILDINFO` | how it was built: the fork's commit, the build image, the compilers, the GPU code inside the library |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS` checks every file |
 
-Built by DRMShare's [tools/nccl-release/build.sh](https://github.com/Cinderella-Man/drmshare/tree/main/tools/nccl-release),
-which rebuilds it from the fork. Reports go to [DRMShare's issues](https://github.com/Cinderella-Man/drmshare/issues).
+Built by VRAMShare's [tools/nccl-release/build.sh](https://github.com/Cinderella-Man/vramshare/tree/main/tools/nccl-release),
+which rebuilds it from the fork. Reports go to [VRAMShare's issues](https://github.com/Cinderella-Man/vramshare/issues).

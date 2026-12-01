@@ -23,7 +23,7 @@ case $lib in pip) ;; /*) pre="LD_PRELOAD=$lib/libnccl.so.2" ;; *) pre="LD_PRELOA
   echo "# exit ${PIPESTATUS[0]}"
   echo "# nccl loaded:$(cat "$R/$label".nccl.* 2>/dev/null | grep -o 'NCCL version [^ ]*' | sort | uniq -c | awk '{printf " %s %s;", $1, $4}')"
   echo "# transports:$(cat "$R/$label".nccl.* 2>/dev/null | grep -o 'via [A-Za-z0-9/]*' | sort | uniq -c | awk '{printf " %s %s %s;", $1, $2, $3}')"
-  cat "$R/$label".nccl.* 2>/dev/null | grep -E 'DRMShare: (pair check|Simple buffer|CUDA device [0-9]+ pulls)|WARN' | grep -v rma_socket \
+  cat "$R/$label".nccl.* 2>/dev/null | grep -E 'VRAMShare: (pair check|Simple buffer|CUDA device [0-9]+ pulls)|WARN' | grep -v rma_socket \
     | sed -E 's/^[^ ]+ [0-9]+:[0-9]+ \[[0-9]+\] //' | sort | uniq -c | head -12 | sed 's/^/# /'
 } > "$out" 2>&1
 grep -E '^# (exit|nccl loaded|transports)|wrong$|ms per step|Error|error' "$out" | grep -v ': 0 wrong$' | head -10

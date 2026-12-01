@@ -2,7 +2,7 @@
 # Give a DFlash / DFlash2 draft GGUF its own token embeddings and output head, copied byte for byte from the target
 # GGUF, so the draft references no target tensor. Drafts without them borrow the target's through ctx_other; with a
 # tensor-split target (-sm tensor) the borrowed head is split by vocabulary across the cards and the DFlash2 graph's
-# ggml_top_k on its logits aborts in ggml-backend-meta.cpp:578 (llama.cpp-drmshare 74ee0f3 = upstream 0ce7f213). With
+# ggml_top_k on its logits aborts in ggml-backend-meta.cpp:578 (llama.cpp-vramshare 74ee0f3 = upstream 0ce7f213). With
 # its own head the draft can run on one card (-devd), as src/models/dflash.cpp's comment says.
 # Pure Python (no numpy): the draft's header and data are kept as they are, the two tensors are appended.
 # usage: dflash_add_head.py <draft.gguf> <target.gguf> <out.gguf> [tensor names... default token_embd.weight output.weight]

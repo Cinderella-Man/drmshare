@@ -25,4 +25,4 @@ The programs the guides use, and the pinned code.
   BUILDINFO and SHA256SUMS.
 
 Pinned submodules: the changed `nvidia-drm` for 580 and 615 (`open-gpu-kernel-modules-580`, `-615`), the changed
-llama.cpp (`llama.cpp`) and the NCCL fork (`nccl-drmshare`).
+llama.cpp (`llama.cpp`) and the NCCL fork (`nccl-vramshare`).

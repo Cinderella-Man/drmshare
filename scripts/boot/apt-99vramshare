@@ -1,0 +1,4 @@
+// VRAMShare (scripts/vramshare-boot): after every dpkg run that apt starts (unattended-upgrades included), rebuild
+// VRAMShare's nvidia-drm where the kernel or the NVIDIA driver changed, or go back to the stock nvidia-drm for a kernel
+// where that fails. Silent when nothing changed. Remove with: sudo vramshare-boot uninstall --yes
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/vramshare-boot ]; then /usr/local/sbin/vramshare-boot sync || true; fi"; };

@@ -1,6 +1,6 @@
 # Mixed GPU generations in one machine
 
-DRMShare lets every card of a mixed set share memory with every other, on NVIDIA's closed driver 580, with no CUDA P2P
+VRAMShare lets every card of a mixed set share memory with every other, on NVIDIA's closed driver 580, with no CUDA P2P
 and no patched driver. This page shows it on one machine with three cards of three different generations at once
 (three different sets), then four and finally five generations at once (Maxwell, Pascal, Volta, Turing and Ampere),
 every copy checked word for word; the NCCL fork's ring over all of them; and llama.cpp across them. Tested 2026-11-27.
@@ -11,8 +11,8 @@ every copy checked word for word; the NCCL fork's ring over all of them; and lla
 |---|---|
 | Board, CPU | MSI MPG B550 GAMING PLUS, Ryzen 9 3900X, 8 GB RAM, 850 W supply |
 | Slots | a passive **x16 -> 4 x x4 bifurcation splitter** (Gen 3, cables to four riser boards) in the CPU's x16 slot; the board's settings **PCI_E1 Lanes Configuration x4x4x4x4** and **PCI_E1 Gen Switch Gen3**. Each card on the splitter sits on its own CPU port at PCIe 3.0 x4 (about 3.3 GB/s each way). In the four- and five-card sets one more card in the board's second x16-size slot (wired to the chipset, PCIe 3.0 x4): one card behind the chipset is fine, two are not |
-| Driver | NVIDIA's closed 580.178.04 with DRMShare's `nvidia-drm` ([volta-dmabuf.md](../volta-dmabuf.md)), the IOMMU in passthrough mode |
-| CUDA | Ubuntu's CUDA 12.4 (CUDA 13 dropped Maxwell, Pascal and Volta), built for sm_50, 61, 70, 75 and 86 in one build; NCCL 2.32.6, the NCCL fork of [nccl.md](../nccl.md), llama.cpp-drmshare |
+| Driver | NVIDIA's closed 580.178.04 with VRAMShare's `nvidia-drm` ([volta-dmabuf.md](../volta-dmabuf.md)), the IOMMU in passthrough mode |
+| CUDA | Ubuntu's CUDA 12.4 (CUDA 13 dropped Maxwell, Pascal and Volta), built for sm_50, 61, 70, 75 and 86 in one build; NCCL 2.32.6, the NCCL fork of [nccl.md](../nccl.md), llama.cpp-vramshare |
 
 Why the splitter: on the same board without it, two of the cards sat behind the B550 chipset, and **two cards behind
 one chipset cannot reach each other at all**: every word is lost and nothing says so
@@ -44,8 +44,8 @@ Maxwell is the oldest generation NVIDIA's driver 580 still runs.
 ## NCCL: one ring over three, four and five generations
 
 The NCCL fork ([nccl.md](../nccl.md)) builds one ring over all the cards, each card's CUDA device matched to its Vulkan
-device (`DRMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, `1 = ... RTX 3090`, `2 = Tesla V100`), every
-connection card to card (NCCL's log shows 6 connections `via DRM` on three cards, 8 on four, 20 on five; the card
+device (`VRAMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, `1 = ... RTX 3090`, `2 = Tesla V100`), every
+connection card to card (NCCL's log shows 6 connections `via VRAM` on three cards, 8 on four, 20 on five; the card
 behind the chipset reaches the others through the CPU). Every result checked:
 
 | Check | Turing + Ampere + Volta | Pascal + Ampere + Volta | Maxwell + Ampere + Volta | Turing + Maxwell + Ampere + Volta | Pascal + Maxwell + Turing + Ampere + Volta |
@@ -65,7 +65,7 @@ run), but one clean run says little where the GTX 750 Ti in that slot failed in 
 
 ## llama.cpp: Qwen3.8-27B Q8_0 across them
 
-llama.cpp-drmshare, CUDA, tensor split (`-sm tensor`), tokens/s, 2048-token prompt / generation; perplexity over 8
+llama.cpp-vramshare, CUDA, tensor split (`-sm tensor`), tokens/s, 2048-token prompt / generation; perplexity over 8
 chunks of 512; `llama-server` with MTP 3 and with a DFlash2 draft, 5 requests at temperature 0, answers compared byte for
 byte. Three cards with the RTX 3090 capped at 250 W; the four- and five-card sets with `-ub 512` (the GTX 750 Ti has
 2 GB). For five cards on the 850 W supply every card was power-capped (RTX 3090 150 W, V100 125 W, GTX 1070 Ti 120 W,
@@ -92,7 +92,7 @@ RTX 2060 125 W), which costs generation speed: the RTX 3090 + V100 pair alone gi
   in a ring every card sends and receives at once, and all of that turns at the CPU. The fork pays off where a card's
   link to host memory is the narrow one ([nccl.md](nccl.md#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090)).
   Later the same evening, sending three of every four channels through host memory and one card to card
-  (`NCCL_DRMSHARE_CHANNEL_MIX`) put the fork 6 % ahead of stock NCCL on four of these cards
+  (`NCCL_VRAMSHARE_CHANNEL_MIX`) put the fork 6 % ahead of stock NCCL on four of these cards
   ([nccl.md](../nccl.md#faster-on-cpu-lanes-both-routes-at-once)).
 - **Minutes, not hours**: each set ran for about half an hour of tests; the four-hour stress ran on three RTX 3090s
   ([nccl.md](nccl.md#three-rtx-3090s-on-driver-615-a-four-hour-stress)).
@@ -100,7 +100,7 @@ RTX 2060 125 W), which costs generation speed: the RTX 3090 + V100 pair alone gi
   slowed ([troubleshooting](../troubleshooting.md#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it)),
   and a slow link needs `readback` (the fork's default now).
 
-The scripts behind these runs are DRMShare's tools (`p2p_dmabuf`, `stale_test`) and nccl-tests' `all_reduce_perf`; the
+The scripts behind these runs are VRAMShare's tools (`p2p_dmabuf`, `stale_test`) and nccl-tests' `all_reduce_perf`; the
 same cards on a board with two cards behind the chipset are described in
 [volta-dmabuf.md](copies.md#v100--gtx-1650-super-volta--turing-tu116-three-cards-in-one-machine) and
 [nccl.md](nccl.md#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090).

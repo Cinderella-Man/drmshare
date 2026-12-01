@@ -1,6 +1,6 @@
 // ncclmp: NCCL speed and correctness on one machine, with the same work either in one process driving every GPU or in
-// one process per GPU (as PyTorch DDP / torchrun, vLLM and mpirun run it), without MPI. Written for DRMShare's NCCL
-// fork (nccl-drmshare) with one process per GPU; runs against any NCCL 2.x.
+// one process per GPU (as PyTorch DDP / torchrun, vLLM and mpirun run it), without MPI. Written for VRAMShare's NCCL
+// fork (nccl-vramshare) with one process per GPU; runs against any NCCL 2.x.
 //
 //   ncclmp [layout] [options] perf  <min bytes> <max bytes> [factor]      speed sweep, the last result of each size checked
 //   ncclmp [layout] [options] stale <min bytes> <max bytes> <iterations>  back to back, every element of every result checked
@@ -12,7 +12,7 @@
 //         -V  each process sees only its own GPUs (CUDA_VISIBLE_DEVICES, as Slurm or Kubernetes set it)
 //         -U <uid>:<gid>  every process but the first runs as that user (needs root)
 //         -X <process>:<VAR>[=<value>]  set (or, without '=', unset) an environment variable in one process only, e.g.
-//                             -X 1:NCCL_DRMSHARE_TRANSPORT (settings that differ between ranks); repeatable
+//                             -X 1:NCCL_VRAMSHARE_TRANSPORT (settings that differ between ranks); repeatable
 // options: -c allreduce|allgather|reducescatter|broadcast|sendrecv (default allreduce; sendrecv: each rank sends to the
 //          next and receives from the previous, ncclSend/ncclRecv in a group), -t f32|bf16 (default f32),
 //          -i (in place), -w <warm-up iterations> (perf, default 5), -r <iterations per size> (perf, default: by size),
@@ -540,8 +540,8 @@ static void header(const Opts& o, double initS) {
           (o.mode == "stale" ? ", " + std::to_string(o.staleIters) + " back to back per size" : ""))
              .c_str(),
          v, initS);
-  const char* vars[] = {"NCCL_DRMSHARE_TRANSPORT", "NCCL_DRMSHARE_SPLIT_BYTES", "NCCL_DRMSHARE_ORDER", "NCCL_DRMSHARE_NOREAD",
-                        "NCCL_DRMSHARE_CHANNEL_MIX", "NCCL_DRMSHARE_TEST_REFUSE", "NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE",
+  const char* vars[] = {"NCCL_VRAMSHARE_TRANSPORT", "NCCL_VRAMSHARE_SPLIT_BYTES", "NCCL_VRAMSHARE_ORDER", "NCCL_VRAMSHARE_NOREAD",
+                        "NCCL_VRAMSHARE_CHANNEL_MIX", "NCCL_VRAMSHARE_TEST_REFUSE", "NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE",
                         "NCCL_PROTO", "NCCL_ALGO", "NCCL_MIN_NCHANNELS", "NCCL_MAX_NCHANNELS", "NCCL_NET_DISABLE_INTRA",
                         "NCCL_BUFFSIZE", "NCCL_CUMEM_ENABLE", "NCCL_CUMEM_HOST_ENABLE", "NCCL_P2P_USE_CUDA_MEMCPY"};
   std::string env;

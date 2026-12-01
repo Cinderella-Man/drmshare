@@ -1,11 +1,11 @@
 #!/bin/bash
-# drmshare-boot: load DRMShare's nvidia-drm at every boot, next to the installed NVIDIA driver, without replacing any
+# vramshare-boot: load VRAMShare's nvidia-drm at every boot, next to the installed NVIDIA driver, without replacing any
 # of the driver's own files (docs/boot-install.md).
 #
 # How: nvidia-drm alone is built from the installed driver's own source (/usr/src/nvidia-<version>, with the fixes its
-# dkms.conf lists for the kernel) plus the DRMShare change (scripts/boot/*.diff), against the symbols of the
-# nvidia-modeset.ko and nvidia.ko the kernel loads, and put in /lib/modules/<kernel>/updates/drmshare/. One line per kernel in
-# /etc/depmod.d/zz-drmshare.conf makes modprobe (and so udev at boot) take it, and /etc/modprobe.d/drmshare.conf turns
+# dkms.conf lists for the kernel) plus the VRAMShare change (scripts/boot/*.diff), against the symbols of the
+# nvidia-modeset.ko and nvidia.ko the kernel loads, and put in /lib/modules/<kernel>/updates/vramshare/. One line per kernel in
+# /etc/depmod.d/zz-vramshare.conf makes modprobe (and so udev at boot) take it, and /etc/modprobe.d/vramshare.conf turns
 # the option on. The stock nvidia-drm stays where it is: without the line, the next boot loads it again.
 # Kept in step: a kernel hook and an apt hook rebuild it after kernel and driver updates (or go back to the stock
 # nvidia-drm for a kernel where the rebuild fails), and a boot service checks it before udev loads the driver.
@@ -19,55 +19,65 @@
 #                       WARN line each; the exit status is the number of FAIL lines. Changes nothing; without root it
 #                       cannot read the initramfs (Ubuntu keeps it root-only) and says so.
 #   uninstall --dry-run|--yes
-#                       remove everything install wrote (copies kept in /var/backups/drmshare); the next boot loads
+#                       remove everything install wrote (copies kept in /var/backups/vramshare); the next boot loads
 #                       the stock nvidia-drm. Loads and unloads nothing.
 #   sync [--kernel K]   what the hooks run: rebuild where the kernel or driver changed, back to the stock nvidia-drm
 #                       for a kernel where that fails. Never exits non-zero.
 #   guard               what the boot service runs before udev loads the driver: back to the stock nvidia-drm for
-#                       this kernel if the installed one does not match the driver, or with drmshare=off on the kernel
+#                       this kernel if the installed one does not match the driver, or with vramshare=off on the kernel
 #                       command line. Never exits non-zero.
 #   forget --kernel K   what the kernel-removal hook runs: drop that kernel's line and directory.
-#   build K DIR         build DRMShare's nvidia-drm for kernel K into DIR and check it; changes nothing else.
+#   build K DIR         build VRAMShare's nvidia-drm for kernel K into DIR and check it; changes nothing else.
 #   check-module K KO [fast|nosig]
 #                       would module KO load next to the driver modprobe resolves for kernel K? (read-only)
 # Options: --with-p2p (install even when the P2P guide's boot install owns the driver: never tested together).
-# Environment, for tests only: DRMSHARE_ROOT=<a scratch tree with lib/modules and etc> redirects every write and the
-# depmod/modprobe configuration there; SRC=<driver source> instead of /usr/src/nvidia-<version>; DRMSHARE_SB=0|1
-# instead of the machine's Secure Boot state; DRMSHARE_CMDLINE=<file> instead of /proc/cmdline;
-# DRMSHARE_SKIP_INITRAMFS=1 skips install's initramfs check (a test that reloads the module and never reboots).
+# Environment, for tests only: VRAMSHARE_ROOT=<a scratch tree with lib/modules and etc> redirects every write and the
+# depmod/modprobe configuration there; SRC=<driver source> instead of /usr/src/nvidia-<version>; VRAMSHARE_SB=0|1
+# instead of the machine's Secure Boot state; VRAMSHARE_CMDLINE=<file> instead of /proc/cmdline;
+# VRAMSHARE_SKIP_INITRAMFS=1 skips install's initramfs check (a test that reloads the module and never reboots).
 set -u
 umask 022
 export LC_ALL=C
-ROOT=${DRMSHARE_ROOT:-}
+ROOT=${VRAMSHARE_ROOT:-}
 HERE=$(dirname "$(readlink -f "$0")")
-SBIN=$ROOT/usr/local/sbin/drmshare-boot
-LIB=$ROOT/usr/local/lib/drmshare
+SBIN=$ROOT/usr/local/sbin/vramshare-boot
+LIB=$ROOT/usr/local/lib/vramshare
 if [ -r "$HERE/boot/peer-vidmem-dmabuf-615.diff" ]; then DATA=$HERE/boot; else DATA=$LIB; fi
-STATE=$ROOT/var/lib/drmshare
-BACKUPS=$ROOT/var/backups/drmshare
-ETC=$ROOT/etc/drmshare
+STATE=$ROOT/var/lib/vramshare
+BACKUPS=$ROOT/var/backups/vramshare
+ETC=$ROOT/etc/vramshare
 CONF=$ETC/boot.conf
 FALLBACKS=$ETC/fallbacks.log
-SUBDIR=updates/drmshare
-DEPMOD_CONF=$ROOT/etc/depmod.d/zz-drmshare.conf
-OPT_CONF=$ROOT/etc/modprobe.d/drmshare.conf
+SUBDIR=updates/vramshare
+DEPMOD_CONF=$ROOT/etc/depmod.d/zz-vramshare.conf
+OPT_CONF=$ROOT/etc/modprobe.d/vramshare.conf
 P2P_DEPMOD=$ROOT/etc/depmod.d/p2p.conf
 MODDIR=$ROOT/lib/modules
-GUARD=drmshare-guard.service
+GUARD=vramshare-guard.service
 # file in scripts/boot -> where install puts it, mode
-FILE_MAP=("kernel-postinst:/etc/kernel/postinst.d/drmshare:0755"
-          "kernel-postinst:/etc/kernel/header_postinst.d/drmshare:0755"
-          "kernel-postrm:/etc/kernel/postrm.d/drmshare:0755"
-          "apt-99drmshare:/etc/apt/apt.conf.d/99drmshare:0644"
+FILE_MAP=("kernel-postinst:/etc/kernel/postinst.d/vramshare:0755"
+          "kernel-postinst:/etc/kernel/header_postinst.d/vramshare:0755"
+          "kernel-postrm:/etc/kernel/postrm.d/vramshare:0755"
+          "apt-99vramshare:/etc/apt/apt.conf.d/99vramshare:0644"
           "$GUARD:/etc/systemd/system/$GUARD:0644")
-DATA_FILES=(peer-vidmem-dmabuf-580.diff peer-vidmem-dmabuf-615.diff kernel-postinst kernel-postrm apt-99drmshare "$GUARD")
+# An install from before the rename (drmshare-boot: DRMShare, renamed VRAMShare in 2026-12) under its own names:
+# install replaces it, uninstall removes it, check says it is there. Its kernel module is equivalent to this one's.
+OLD_SBIN=$ROOT/usr/local/sbin/drmshare-boot
+OLD_GUARD=drmshare-guard.service
+OLD_SUBDIR=updates/drmshare
+OLD_PATHS=("$ROOT/etc/depmod.d/zz-drmshare.conf" "$ROOT/etc/modprobe.d/drmshare.conf"
+           "$ROOT/etc/kernel/postinst.d/drmshare" "$ROOT/etc/kernel/header_postinst.d/drmshare"
+           "$ROOT/etc/kernel/postrm.d/drmshare" "$ROOT/etc/apt/apt.conf.d/99drmshare"
+           "$ROOT/etc/systemd/system/$OLD_GUARD" "$OLD_SBIN" "$ROOT/usr/local/lib/drmshare" "$ROOT/var/lib/drmshare"
+           "$ROOT/etc/drmshare")
+DATA_FILES=(peer-vidmem-dmabuf-580.diff peer-vidmem-dmabuf-615.diff kernel-postinst kernel-postrm apt-99vramshare "$GUARD")
 KO_RE='\.ko(\.(zst|xz|gz))?$'
 WITH_P2P=no OPTION=1
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
 
-say() { echo "drmshare-boot: $*"; }
-die() { echo "drmshare-boot: ABORT: $*" >&2; exit 1; }
+say() { echo "vramshare-boot: $*"; }
+die() { echo "vramshare-boot: ABORT: $*" >&2; exit 1; }
 run() { echo "+ $*"; [ "$DRY" = 1 ] || "$@"; }
 dm() { if [ -n "$ROOT" ]; then depmod -b "$ROOT" -C "$ROOT/etc/depmod.d" "$@"; else depmod "$@"; fi; }
 mp() { if [ -n "$ROOT" ]; then modprobe -d "$ROOT" -C "$ROOT/etc/modprobe.d" "$@"; else modprobe "$@"; fi; }
@@ -114,7 +124,7 @@ stock_drm() { find "$(dirname "$1")" -maxdepth 1 -regextype posix-extended -rege
 flavour() { case $(modinfo -F license "$(dirname "$1")"/nvidia.ko* 2>/dev/null | head -1) in NVIDIA) echo closed ;; *) echo open ;; esac; }
 owned_by_p2p() { [[ $1 == */updates/p2p/* ]]; }
 secure_boot() {
-  [ -n "${DRMSHARE_SB:-}" ] && { [ "$DRMSHARE_SB" = 1 ]; return; }
+  [ -n "${VRAMSHARE_SB:-}" ] && { [ "$VRAMSHARE_SB" = 1 ]; return; }
   grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown 2>/dev/null && return 0
   mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'
 }
@@ -123,7 +133,7 @@ initramfs_has_nvidia() { lsinitramfs "/boot/initrd.img-$1" 2>/dev/null | grep -q
 OMIT_HELP="  echo 'omit_drivers+=\" nvidia nvidia-drm nvidia-modeset nvidia-uvm nvidia-peermem \"' | sudo tee /etc/dracut.conf.d/90-omit-nvidia.conf
   sudo update-initramfs -u -k"
 
-# check_module <kernel> <ko> [fast|nosig]: every reason the module would not load, or would not be DRMShare's.
+# check_module <kernel> <ko> [fast|nosig]: every reason the module would not load, or would not be VRAMShare's.
 # 0 = all fine. fast: skip the scan of all imports (the boot guard); nosig: skip the signature (before signing).
 check_module() {
   local k=$1 ko=$2 fast= nosig= bad=0 crcbad ms v lic slic want got t sym crc s
@@ -137,7 +147,7 @@ check_module() {
   [ "$got" = "$v" ] && echo "ok   version $v, as $ms" ||
     { echo "FAIL version $got, the driver's nvidia-modeset is $v (nvidia-drm would refuse: Version mismatch)"; bad=1; }
   modinfo -F parm "$ko" | grep -q '^peer_vidmem_dmabuf:' && echo "ok   has peer_vidmem_dmabuf" ||
-    { echo "FAIL no peer_vidmem_dmabuf parameter: not DRMShare's nvidia-drm"; bad=1; }
+    { echo "FAIL no peer_vidmem_dmabuf parameter: not VRAMShare's nvidia-drm"; bad=1; }
   s=$(stock_drm "$ms")
   if [ -n "$s" ]; then
     lic=$(modinfo -F license "$ko"); slic=$(modinfo -F license "$s")
@@ -172,7 +182,7 @@ check_module() {
   return $bad
 }
 
-# build <kernel> <dir>: nvidia-drm with the DRMShare change, against the kernel's resolved nvidia-modeset.
+# build <kernel> <dir>: nvidia-drm with the VRAMShare change, against the kernel's resolved nvidia-modeset.
 build() {
   local k=$1 out=$2 ms v major diff src w i p m log
   ms=$(stock_modeset "$k") || { echo "no nvidia-modeset for $k: the driver is not installed for this kernel"; return 1; }
@@ -194,7 +204,7 @@ build() {
       m=$(sed -n "s/^PATCH_MATCH\[$i\]=[\"']\(.*\)[\"']$/\1/p" dkms.conf)
       if [ -z "$m" ] || [[ $k =~ $m ]]; then patch -p1 -s <"patches/$p" && echo "distribution fix: $p" || exit 1; fi
     done
-    patch -p2 -s --dry-run <"$diff" >/dev/null && patch -p2 -s <"$diff" || { echo "the DRMShare change does not apply to $v"; exit 1; }
+    patch -p2 -s --dry-run <"$diff" >/dev/null && patch -p2 -s <"$diff" || { echo "the VRAMShare change does not apply to $v"; exit 1; }
     nv_exports "$k" >"$w/nvidia.symvers" || { echo "no symbol CRCs in the driver's nvidia-modeset or nvidia"; exit 1; }
     # nvidia-drm alone runs only its own conftests, but shares headers with the other modules (580's common/inc/nv-mm.h
     # needs nvidia's vm_flags test): run every module's conftests, as a full build does (make drops duplicates).
@@ -229,19 +239,19 @@ write_line() {
   local k=$1 t
   t=$(lines_except "$k"; echo "override nvidia-drm $(depmod_kver "$k") $SUBDIR")
   mkdir -p "$(dirname "$DEPMOD_CONF")"
-  { grep -q '^# Written by drmshare-boot' <<<"$t" || cat <<EOF
-# Written by drmshare-boot (DRMShare). One line per kernel: that kernel loads DRMShare's nvidia-drm from $SUBDIR.
+  { grep -q '^# Written by vramshare-boot' <<<"$t" || cat <<EOF
+# Written by vramshare-boot (VRAMShare). One line per kernel: that kernel loads VRAMShare's nvidia-drm from $SUBDIR.
 # The kernel field is a regular expression ([.] and [+] stand for the characters). Named zz- so that it is read after
-# the P2P guide's p2p.conf: the last override read wins (depmod.d(5)). Remove with: sudo drmshare-boot uninstall --yes
+# the P2P guide's p2p.conf: the last override read wins (depmod.d(5)). Remove with: sudo vramshare-boot uninstall --yes
 EOF
     printf '%s\n' "$t"; } >"$DEPMOD_CONF.new" && mv "$DEPMOD_CONF.new" "$DEPMOD_CONF"
 }
 drop_line() { if has_line "$1"; then lines_except "$1" >"$DEPMOD_CONF.new" && mv "$DEPMOD_CONF.new" "$DEPMOD_CONF"; fi; }
 # fallback <kernel> <reason>: back to the stock nvidia-drm for that kernel. Dropping the line is not enough: depmod
 # prefers updates/ to the kernel's own directories (Ubuntu's "search updates ubuntu built-in"), so a module left in
-# updates/drmshare would still win over a stock module in kernel/. It is renamed to nvidia-drm.ko.off (depmod skips
+# updates/vramshare would still win over a stock module in kernel/. It is renamed to nvidia-drm.ko.off (depmod skips
 # it; same file system, so the boot guard can do it before /var is mounted), with the reason next to it, and the
-# fallback is logged in /etc/drmshare/fallbacks.log.
+# fallback is logged in /etc/vramshare/fallbacks.log.
 fallback() {
   local k=$1 d=$MODDIR/$1/$SUBDIR
   say "kernel $k: back to the stock nvidia-drm: $2"
@@ -267,18 +277,18 @@ put() {
 preflight() {
   local k=$1 ms=$2 others t
   if owned_by_p2p "$ms" && [ "$WITH_P2P" != yes ]; then
-    echo "the P2P guide's boot install owns the NVIDIA modules for $k ($ms). DRMShare with its patched driver was never
+    echo "the P2P guide's boot install owns the NVIDIA modules for $k ($ms). VRAMShare with its patched driver was never
 tested, and its p2p-check.sh would FAIL on nvidia-drm. --with-p2p installs anyway"
     return 1
   fi
   others=$(grep -HnE '^[[:space:]]*override[[:space:]]+nvidia[-_]drm[[:space:]]' "$ROOT"/etc/depmod.d/*.conf "$ROOT"/run/depmod.d/*.conf \
              "$ROOT"/usr/local/lib/depmod.d/*.conf "$ROOT"/usr/lib/depmod.d/*.conf "$ROOT"/lib/depmod.d/*.conf 2>/dev/null |
-           grep -v -F -e "$DEPMOD_CONF:" -e "$P2P_DEPMOD:")
+           grep -v -F -e "$DEPMOD_CONF:" -e "$P2P_DEPMOD:" -e "$ROOT/etc/depmod.d/zz-drmshare.conf:")  # the old one: retired
   [ -z "$others" ] || { echo "another depmod.d override of nvidia-drm: $others"; return 1; }
   if grep -hqE '^[[:space:]]*(install|remove)[[:space:]]+nvidia[-_]drm' "$ROOT"/etc/modprobe.d/*.conf "$ROOT"/usr/lib/modprobe.d/*.conf "$ROOT"/lib/modprobe.d/*.conf 2>/dev/null; then
     echo "a modprobe.d install/remove command for nvidia-drm would bypass the module file"; return 1
   fi
-  if [ -z "$ROOT" ] && [ "${DRMSHARE_SKIP_INITRAMFS:-0}" != 1 ] && initramfs_has_nvidia "$k"; then
+  if [ -z "$ROOT" ] && [ "${VRAMSHARE_SKIP_INITRAMFS:-0}" != 1 ] && initramfs_has_nvidia "$k"; then
     echo "the initramfs of $k carries the NVIDIA driver, so the stock nvidia-drm would load from it before the root file
 system (and before this tool's boot check). Leave the driver out of the initramfs (docs/machine-setup.md step 3):
 $OMIT_HELP $k"
@@ -291,6 +301,28 @@ $OMIT_HELP $k"
 then reboot, enroll it in MokManager, and run this again"
     return 1
   fi
+}
+
+old_install() {
+  local f k
+  for f in "${OLD_PATHS[@]}"; do [ -e "$f" ] && return 0; done
+  for k in $(ls "$MODDIR" 2>/dev/null); do [ -d "$MODDIR/$k/$OLD_SUBDIR" ] && return 0; done
+  return 1
+}
+
+# retire_old <backup dir>: move the install from before the rename out of the way (its files into <dir>/drmshare).
+retire_old() {
+  local bk=$1/drmshare f k
+  old_install || return 0
+  echo "== the install from before the rename (drmshare-boot): retired, copies in $bk"
+  run mkdir -p "$bk"
+  [ -z "$ROOT" ] && [ -e "/etc/systemd/system/$OLD_GUARD" ] && run systemctl disable "$OLD_GUARD"
+  for f in "${OLD_PATHS[@]}"; do [ -e "$f" ] && run mv "$f" "$bk/$(printf '%s' "${f#"$ROOT"}" | tr / _)"; done
+  for k in $(ls "$MODDIR" 2>/dev/null); do
+    [ -d "$MODDIR/$k/$OLD_SUBDIR" ] && run mv "$MODDIR/$k/$OLD_SUBDIR" "$bk/updates-$k"
+  done
+  [ -z "$ROOT" ] && run systemctl daemon-reload
+  for k in $(kernels); do run dm -a "$k"; done
 }
 
 install_files() {
@@ -319,7 +351,7 @@ cmd_install() {
   [ "$DRY" = 1 ] || { mkdir -p "$STATE" && exec 9>"$STATE/lock" && flock 9; }
   echo "== preflight: kernel $k, driver $(modinfo -F version "$ms") ($(flavour "$ms")), $ms"
   preflight "$k" "$ms" || die "nothing changed"
-  if [ "$DRY" = 1 ]; then b=$(mktemp -d /var/tmp/drmshare-dry.XXXXXX); else b=$STATE/build/$k; fi
+  if [ "$DRY" = 1 ]; then b=$(mktemp -d /var/tmp/vramshare-dry.XXXXXX); else b=$STATE/build/$k; fi
   echo "== build into $b (about 10-30 s)"
   build "$k" "$b" || die "nothing changed (log: $b/build.log)"
   sign "$k" "$b/nvidia-drm.ko" || die "signing failed; nothing changed"
@@ -334,14 +366,15 @@ cmd_install() {
   if [ ! -e "$OPT_CONF" ] || ! grep -qx "options nvidia-drm peer_vidmem_dmabuf=$OPTION" "$OPT_CONF"; then
     echo "+ write $OPT_CONF (peer_vidmem_dmabuf=$OPTION)"
     [ "$DRY" = 1 ] || { mkdir -p "$(dirname "$OPT_CONF")"; cat >"$OPT_CONF" <<EOF
-# Written by drmshare-boot (DRMShare). DRMShare's nvidia-drm ($SUBDIR) reads this; the stock nvidia-drm ignores it
-# with a warning ("unknown parameter 'peer_vidmem_dmabuf' ignored"). Remove with: sudo drmshare-boot uninstall --yes
+# Written by vramshare-boot (VRAMShare). VRAMShare's nvidia-drm ($SUBDIR) reads this; the stock nvidia-drm ignores it
+# with a warning ("unknown parameter 'peer_vidmem_dmabuf' ignored"). Remove with: sudo vramshare-boot uninstall --yes
 options nvidia-drm peer_vidmem_dmabuf=$OPTION
 EOF
     }
   fi
   put "$k" "$b" || { fallback "$k" "install could not be verified"; die "back to the stock nvidia-drm for $k"; }
   install_files
+  retire_old "$bk"
   if [ "$DRY" = 1 ]; then rm -rf "$b"; echo "(dry run: nothing changed)"; exit 0; fi
   echo "== verify"
   mp -S "$k" --show-depends nvidia-drm | tail -1
@@ -350,9 +383,9 @@ EOF
     stock_modeset "$f" >/dev/null || continue
     echo "== kernel $f has the driver too"
     sync_one "$f"
-    has_line "$f" && echo "kernel $f: DRMShare's nvidia-drm in place" || echo "kernel $f keeps the stock nvidia-drm"
+    has_line "$f" && echo "kernel $f: VRAMShare's nvidia-drm in place" || echo "kernel $f keeps the stock nvidia-drm"
   done
-  echo "INSTALLED for $k. The running nvidia-drm is unchanged: reboot, then run: sudo drmshare-boot check"
+  echo "INSTALLED for $k. The running nvidia-drm is unchanged: reboot, then run: sudo vramshare-boot check"
 }
 
 # sync_one <kernel>: bring one kernel in step.
@@ -364,7 +397,7 @@ sync_one() {
     has_line "$k" && fallback "$k" "the P2P guide's boot install owns the NVIDIA modules now"
     return 0
   fi
-  # Every kernel with the driver gets DRMShare's nvidia-drm (a new kernel too); nothing to do where it fits.
+  # Every kernel with the driver gets VRAMShare's nvidia-drm (a new kernel too); nothing to do where it fits.
   if has_line "$k" && check_module "$k" "$ko" >/dev/null 2>&1; then return 0; fi
   # Rebuild, unless this exact situation (driver build, headers, source, change) already failed once: the apt hook
   # runs this after every dpkg run.
@@ -376,7 +409,7 @@ sync_one() {
   if build "$k" "$b" >"$log" 2>&1 && sign "$k" "$b/nvidia-drm.ko" >>"$log" 2>&1 &&
      check_module "$k" "$b/nvidia-drm.ko" >>"$log" 2>&1 && put "$k" "$b" >>"$log" 2>&1; then
     rm -f "$STATE/failed-$k"
-    say "kernel $k: DRMShare's nvidia-drm built for driver $v; the next boot of $k loads it"
+    say "kernel $k: VRAMShare's nvidia-drm built for driver $v; the next boot of $k loads it"
   else
     echo "$key" >"$STATE/failed-$k"
     if has_line "$k" || [ -d "$MODDIR/$k/$SUBDIR" ]; then fallback "$k" "rebuild for driver $v failed ($log)"
@@ -396,17 +429,17 @@ cmd_guard() {
   k=$(uname -r)
   has_line "$k" || exit 0
   if [ -z "$ROOT" ] && [ -d /sys/module/nvidia_drm ]; then
-    say "nvidia-drm is already loaded (from the initramfs?), so this check comes too late; see: sudo drmshare-boot check"; exit 0
+    say "nvidia-drm is already loaded (from the initramfs?), so this check comes too late; see: sudo vramshare-boot check"; exit 0
   fi
-  if grep -qw "drmshare=off" "${DRMSHARE_CMDLINE:-/proc/cmdline}"; then
-    fallback "$k" "drmshare=off on the kernel command line"
+  if grep -qwE "vramshare=off|drmshare=off" "${VRAMSHARE_CMDLINE:-/proc/cmdline}"; then
+    fallback "$k" "vramshare=off on the kernel command line"
     mkdir -p "$ETC" && date -Is >"$ETC/off-$k"
-    say "kernel $k stays on the stock nvidia-drm until: sudo drmshare-boot install --yes"
+    say "kernel $k stays on the stock nvidia-drm until: sudo vramshare-boot install --yes"
     exit 0
   fi
   if ! r=$(check_module "$k" "$MODDIR/$k/$SUBDIR/nvidia-drm.ko" fast 2>&1); then
     fallback "$k" "the installed module does not match the driver: $(grep -m1 FAIL <<<"$r")"
-    say "this boot loads the stock nvidia-drm. Rebuild with: sudo drmshare-boot sync"
+    say "this boot loads the stock nvidia-drm. Rebuild with: sudo vramshare-boot sync"
   fi
   exit 0
 }
@@ -427,10 +460,11 @@ cmd_check() {
   ko=$MODDIR/$k/$SUBDIR/nvidia-drm.ko
   echo "== kernel $k, driver $(modinfo -F version "$ms") ($(flavour "$ms")), nvidia-modeset $ms"
   loaded=; [ -z "$ROOT" ] && [ "$k" = "$(uname -r)" ] && [ -d /sys/module/nvidia_drm ] && loaded=1
+  old_install && warn "an install from before the rename (drmshare-boot) is still here: sudo vramshare-boot install --yes replaces it, uninstall --yes removes both"
   if [ ! -e "$CONF" ] && [ ! -e "$DEPMOD_CONF" ] && [ ! -e "$OPT_CONF" ]; then
-    fail "not installed for boot (no $CONF): sudo scripts/drmshare-boot install --yes"
+    fail "not installed for boot (no $CONF): sudo scripts/vramshare-boot install --yes"
     if [ -n "$loaded" ] && [ "$(cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf 2>/dev/null)" = Y ]; then
-      info "DRMShare's nvidia-drm is loaded now with peer_vidmem_dmabuf=Y, by hand: a reboot loads the stock one"
+      info "VRAMShare's nvidia-drm is loaded now with peer_vidmem_dmabuf=Y, by hand: a reboot loads the stock one"
     fi
     echo "$fails FAIL"; exit $fails
   fi
@@ -438,17 +472,17 @@ cmd_check() {
   [ -x "$SBIN" ] || missing+=" ${SBIN#"$ROOT"}"
   [ -n "$ROOT" ] || systemctl is-enabled -q "$GUARD" 2>/dev/null || missing+=" (the $GUARD is not enabled)"
   [ -z "$missing" ] && pass "installed: ${SBIN#"$ROOT"}, the boot check ($GUARD), the kernel and apt hooks" ||
-    fail "missing:$missing (sudo scripts/drmshare-boot install --yes puts them back)"
+    fail "missing:$missing (sudo scripts/vramshare-boot install --yes puts them back)"
   opt=$(grep -E '^options nvidia-drm peer_vidmem_dmabuf=' "$OPT_CONF" 2>/dev/null | tail -1)
   if [ "$opt" = "options nvidia-drm peer_vidmem_dmabuf=1" ]; then pass "$OPT_CONF: peer_vidmem_dmabuf=1"
   elif [ "$opt" = "options nvidia-drm peer_vidmem_dmabuf=0" ]; then warn "$OPT_CONF: peer_vidmem_dmabuf=0 (installed with --option-off: the module behaves as the stock one)"
   else fail "$OPT_CONF has no peer_vidmem_dmabuf line"; fi
-  [ -e "$ETC/off-$k" ] && fail "turned off for $k by drmshare=off on the kernel command line ($(cat "$ETC/off-$k")); sudo drmshare-boot install --yes turns it on again"
+  [ -e "$ETC/off-$k" ] && fail "turned off for $k by vramshare=off on the kernel command line ($(cat "$ETC/off-$k")); sudo vramshare-boot install --yes turns it on again"
   if has_line "$k"; then pass "$DEPMOD_CONF has the line for $k"
   else
     fail "$DEPMOD_CONF has no line for $k: this kernel loads the stock nvidia-drm"
     [ -s "$FALLBACKS" ] && grep -F " $k: " "$FALLBACKS" | tail -1 | sed 's/^/     last fallback: /'
-    [ -e "$ETC/off-$k" ] || echo "     rebuild and put it back: sudo drmshare-boot sync   (or: sudo drmshare-boot install --yes)"
+    [ -e "$ETC/off-$k" ] || echo "     rebuild and put it back: sudo vramshare-boot sync   (or: sudo vramshare-boot install --yes)"
   fi
   f=$(resolved "$k" nvidia-drm); ours=
   [[ $f == */$SUBDIR/nvidia-drm.ko ]] && { ours=1; pass "modprobe takes $f"; } || fail "modprobe takes ${f:-nothing} for nvidia-drm, not $SUBDIR"
@@ -475,19 +509,19 @@ cmd_check() {
   fi
   if [ -z "$ROOT" ]; then
     if ! command -v lsinitramfs >/dev/null; then warn "no lsinitramfs: the initramfs was not checked"
-    elif [ ! -r "/boot/initrd.img-$k" ]; then warn "the initramfs of $k is readable by root only: sudo drmshare-boot check also checks it"
+    elif [ ! -r "/boot/initrd.img-$k" ]; then warn "the initramfs of $k is readable by root only: sudo vramshare-boot check also checks it"
     elif initramfs_has_nvidia "$k"; then fail "the initramfs of $k carries the NVIDIA driver: the stock nvidia-drm loads from it, before the boot check. Leave it out:"; echo "$OMIT_HELP $k"
     else pass "the initramfs of $k does not carry the NVIDIA driver"; fi
   fi
-  owned_by_p2p "$ms" && warn "the P2P guide's boot install owns the driver for $k (DRMShare together with it was tested only loaded by hand, never as two boot installs)"
+  owned_by_p2p "$ms" && warn "the P2P guide's boot install owns the driver for $k (VRAMShare together with it was tested only loaded by hand, never as two boot installs)"
   for k2 in $(kernels); do
     [ "$k2" = "$k" ] && continue
     stock_modeset "$k2" >/dev/null || { info "kernel $k2: no NVIDIA driver"; continue; }
     f=$(resolved "$k2" nvidia-drm)
-    info "kernel $k2: nvidia-drm from ${f#"$MODDIR/$k2/"}$(has_line "$k2" && echo ' (DRMShare)')"
+    info "kernel $k2: nvidia-drm from ${f#"$MODDIR/$k2/"}$(has_line "$k2" && echo ' (VRAMShare)')"
   done
   [ -s "$FALLBACKS" ] && { warn "fallbacks to the stock nvidia-drm so far (last 3, $FALLBACKS):"; tail -3 "$FALLBACKS" | sed 's/^/     /'; }
-  if [ $fails = 0 ]; then echo "BOOT INSTALL OK: kernel $k loads DRMShare's nvidia-drm at boot$([ -n "$loaded" ] && echo ', and it is loaded now')"
+  if [ $fails = 0 ]; then echo "BOOT INSTALL OK: kernel $k loads VRAMShare's nvidia-drm at boot$([ -n "$loaded" ] && echo ', and it is loaded now')"
   else echo "$fails FAIL"; fi
   exit $fails
 }
@@ -507,6 +541,7 @@ cmd_uninstall() {
   [ -z "$ROOT" ] && run systemctl daemon-reload
   [ -e "$SBIN" ] && run rm -f "$SBIN"
   for f in "$LIB" "$STATE"; do [ -e "$f" ] && run rm -rf "$f"; done
+  retire_old "$bk"
   for k in $(kernels); do run dm -a "$k"; done
   [ "$DRY" = 1 ] && { echo "(dry run: nothing changed)"; return 0; }
   echo "UNINSTALLED (copies in $bk). The running nvidia-drm is unchanged; the next boot loads the stock one."

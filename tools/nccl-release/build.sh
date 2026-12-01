@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds the NCCL fork's prebuilt libraries, as published on nccl-drmshare's GitHub releases.
+# Builds the NCCL fork's prebuilt libraries, as published on nccl-vramshare's GitHub releases.
 #
-#   tools/nccl-release/build.sh <nccl-drmshare checkout> <output dir> [cuda12] [cuda13]
+#   tools/nccl-release/build.sh <nccl-vramshare checkout> <output dir> [cuda12] [cuda13]
 #
 # Every collective (no ONLY_FUNCS: PyTorch and vLLM call more than llama.cpp), in NVIDIA's CUDA devel image on
 # Ubuntu 22.04 (glibc 2.35), so the library loads on Ubuntu 22.04+ and Debian 12+:
@@ -10,17 +10,17 @@
 # Needs docker and git; the checkout must be clean (the build uses its HEAD commit, through git archive).
 # Writes <output dir>/<name>/ and <name>.tar.xz per build, build-<flavour>.log, and SHA256SUMS over the archives.
 # Environment: JOBS (parallel compiles, default 16), MEM (the container's memory limit, default 32g: each nvcc
-# compiling for 8-9 GPU targets takes up to a few GB), BRANCH (the name in the library, default 2.32.7-drmshare),
+# compiling for 8-9 GPU targets takes up to a few GB), BRANCH (the name in the library, default 2.32.7-vramshare),
 # WORK (the build tree, default <output dir>/.work-<flavour>, removed after a good build unless KEEP_WORK=1).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-src=$(cd "${1:?usage: build.sh <nccl-drmshare checkout> <output dir> [cuda12] [cuda13]}" && pwd)
-mkdir -p "${2:?usage: build.sh <nccl-drmshare checkout> <output dir> [cuda12] [cuda13]}"
+src=$(cd "${1:?usage: build.sh <nccl-vramshare checkout> <output dir> [cuda12] [cuda13]}" && pwd)
+mkdir -p "${2:?usage: build.sh <nccl-vramshare checkout> <output dir> [cuda12] [cuda13]}"
 out=$(cd "$2" && pwd)
 shift 2
 flavours=("$@")
 [ ${#flavours[@]} -gt 0 ] || flavours=(cuda12 cuda13)
-export JOBS=${JOBS:-16} BRANCH=${BRANCH:-2.32.7-drmshare}
+export JOBS=${JOBS:-16} BRANCH=${BRANCH:-2.32.7-vramshare}
 MEM=${MEM:-32g}
 
 # NVIDIA's images, pinned by digest (docker inspect --format '{{index .RepoDigests 0}}' nvidia/cuda:<tag>)
@@ -41,9 +41,9 @@ CUDA13_CARDS="For sets of Turing and newer cards. GPU code for sm_75 (Turing: RT
 sm_86 (RTX 30xx, RTX A2000-A6000), sm_89 (Ada: RTX 40xx, L4, L40), sm_90 (H100, H200), sm_100 (B200) and sm_120
 (RTX 50xx, RTX PRO Blackwell), plus PTX for compute_120. No Maxwell, Pascal or Volta (CUDA 13 dropped them): with a
 Tesla V100 or a GTX 10xx in the set, take the CUDA 12 build."
-CUDA12_DRIVER="An NVIDIA driver that runs CUDA 12 programs (525.60.13 or newer). DRMShare's \`nvidia-drm\` option is
+CUDA12_DRIVER="An NVIDIA driver that runs CUDA 12 programs (525.60.13 or newer). VRAMShare's \`nvidia-drm\` option is
   there for drivers 580, 595 and 615."
-CUDA13_DRIVER="An NVIDIA driver 580 or newer (CUDA 13's minimum). DRMShare's \`nvidia-drm\` option is there for
+CUDA13_DRIVER="An NVIDIA driver 580 or newer (CUDA 13's minimum). VRAMShare's \`nvidia-drm\` option is there for
   drivers 580, 595 and 615."
 
 if [ -n "$(git -C "$src" status --porcelain)" ]; then echo "$src has uncommitted changes" >&2; exit 1; fi
@@ -59,7 +59,7 @@ for f in "${flavours[@]}"; do
     cuda13) base=$CUDA13_BASE gencode=$CUDA13_GENCODE cards=$CUDA13_CARDS driver=$CUDA13_DRIVER ;;
     *) echo "unknown build $f (cuda12, cuda13)" >&2; exit 1 ;;
   esac
-  image=nccl-drmshare-build:$f
+  image=nccl-vramshare-build:$f
   work=${WORK:-$out/.work-$f}
   mkdir -p "$work"
   docker build -q --build-arg BASE="$base" -t "$image" "$here" >/dev/null
@@ -75,4 +75,4 @@ for f in "${flavours[@]}"; do
   if [ $rc -ne 0 ]; then echo "build $f failed (exit $rc): $out/build-$f.log, tree in $work" >&2; exit $rc; fi
   [ "${KEEP_WORK:-0}" = 1 ] || [ -n "${WORK:-}" ] || rm -rf "$work"
 done
-(cd "$out" && sha256sum nccl-drmshare-*.tar.xz > SHA256SUMS && cat SHA256SUMS)
+(cd "$out" && sha256sum nccl-vramshare-*.tar.xz > SHA256SUMS && cat SHA256SUMS)

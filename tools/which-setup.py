@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """which-setup: which multi-GPU setup fits the NVIDIA cards in this machine, and what is left to install.
 
-The same questions as the which-setup pictures (CUDA P2P, DRMShare with its NCCL fork, or plain NCCL through system
+The same questions as the which-setup pictures (CUDA P2P, VRAMShare with its NCCL fork, or plain NCCL through system
 RAM), answered from the machine itself: every NVIDIA card on the PCI bus (also those the driver does not run), each
 card's generation, where it sits on PCIe (CPU lanes, the chipset, a switch), its BAR1 window, the IOMMU, the driver
 branch and its kernel modules, the CUDA toolkits installed, PyTorch, what CUDA offers between each pair right now and
-whether DRMShare's option is loaded (by hand, or at every boot). Then the setup that fits, step by step, with what is
+whether VRAMShare's option is loaded (by hand, or at every boot). Then the setup that fits, step by step, with what is
 already done, and the commands (Ubuntu's) for what is left. It prints the commands; it never runs them.
 
   python3 which-setup.py                            looks only: changes nothing, installs nothing
@@ -18,7 +18,7 @@ Linux, Python 3.8 or newer, nothing to install. CUDA's answers come from the dri
 needed. GPU numbers are nvidia-smi's (PCI order); set CUDA_DEVICE_ORDER=PCI_BUS_ID to get the same numbers in CUDA
 programs.
 
-From https://github.com/Cinderella-Man/drmshare and https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus
+From https://github.com/Cinderella-Man/vramshare and https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus
 (the same file in both).
 """
 import argparse
@@ -34,7 +34,7 @@ import sys
 import time
 
 P2P_GUIDE = 'https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus'
-DRMSHARE = 'https://github.com/Cinderella-Man/drmshare'
+VRAMSHARE = 'https://github.com/Cinderella-Man/vramshare'
 OLD = ('Maxwell', 'Pascal', 'Volta')  # NVIDIA's closed driver only; its 580 branch is their last
 BDF = re.compile(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]')
 GT_S = {'2.5': '1.0', '5.0': '2.0', '8.0': '3.0', '16.0': '4.0', '32.0': '5.0', '64.0': '6.0'}
@@ -79,14 +79,14 @@ def sysread(path, default=''):
         return default
 
 
-def drmshare_boot():
-    """DRMShare's boot install (its scripts/drmshare-boot): None if it is not installed, else whether the running kernel
-    has its line in /etc/depmod.d/zz-drmshare.conf with the option on in /etc/modprobe.d/drmshare.conf."""
-    conf, opt = sysread('/etc/depmod.d/zz-drmshare.conf'), sysread('/etc/modprobe.d/drmshare.conf')
+def vramshare_boot():
+    """VRAMShare's boot install (its scripts/vramshare-boot): None if it is not installed, else whether the running kernel
+    has its line in /etc/depmod.d/zz-vramshare.conf with the option on in /etc/modprobe.d/vramshare.conf."""
+    conf, opt = sysread('/etc/depmod.d/zz-vramshare.conf'), sysread('/etc/modprobe.d/vramshare.conf')
     if not conf and not opt:
         return None
     field = '^' + re.sub(r'([.+*?(){}|$])', r'[\1]', os.uname().release) + '$'
-    line = any(l.split() == ['override', 'nvidia-drm', field, 'updates/drmshare'] for l in conf.splitlines())
+    line = any(l.split() == ['override', 'nvidia-drm', field, 'updates/vramshare'] for l in conf.splitlines())
     return line and 'options nvidia-drm peer_vidmem_dmabuf=1' in opt.splitlines()
 
 
@@ -229,7 +229,7 @@ def find_fork():
     for c in cands:
         try:
             with open(c, 'rb') as f:
-                if b'DRMShare: ' in f.read():
+                if b'VRAMShare: ' in f.read():
                     return os.path.realpath(c)
         except OSError:
             pass
@@ -449,8 +449,8 @@ def main():
     m = re.search(r'(\d+)\.(\d+)(\.\d+)?', version[0]) if loaded else None
     driver = m.group(0) if m else ''
     branch = int(m.group(1)) if m else None
-    drmshare = sysread('/sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf') == 'Y'
-    boot = drmshare_boot()
+    vramshare = sysread('/sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf') == 'Y'
+    boot = vramshare_boot()
     cpuinfo = sysread('/proc/cpuinfo')[:2000]
     intel = 'GenuineIntel' in cpuinfo
     ubuntu = 'ubuntu' in sysread('/etc/os-release').lower()
@@ -476,9 +476,9 @@ def main():
     mods = 'open' if open_modules else 'closed'
     print((f'Driver {driver}, NVIDIA\'s {mods} kernel modules' +
            (f' (CUDA {ver(drv_cuda)} and older)' if drv_cuda else '') if loaded else 'No NVIDIA driver loaded') +
-          f'. DRMShare\'s option (peer_vidmem_dmabuf): ' +
-          ('loaded, installed for every boot' if drmshare and boot else 'loaded by hand (gone after a reboot)'
-           if drmshare else 'not loaded, installed for the next boot' if boot else 'not loaded') + '. '
+          f'. VRAMShare\'s option (peer_vidmem_dmabuf): ' +
+          ('loaded, installed for every boot' if vramshare and boot else 'loaded by hand (gone after a reboot)'
+           if vramshare else 'not loaded, installed for the next boot' if boot else 'not loaded') + '. '
           f'CPU: {"Intel" if intel else "AMD" if "AuthenticAMD" in cpuinfo else "other"}.\n')
     for g in gpus:
         if g.listed:
@@ -513,7 +513,7 @@ def main():
         if not ok:
             lines = []
             if loaded and branch and branch != 580:
-                lines += [f'# from DRMShare\'s docs/volta-dmabuf.md: driver {branch} out, the closed 580 in',
+                lines += [f'# from VRAMShare\'s docs/volta-dmabuf.md: driver {branch} out, the closed 580 in',
                           f'apt-mark showhold > ~/holds-before-580.txt',
                           f'sudo apt-mark unhold $(cat ~/holds-before-580.txt)',
                           f'sudo apt purge $(dpkg -l | awk \'/^(ii|hi)/ && /-{branch}/ {{print $2}}\')']
@@ -683,13 +683,13 @@ def main():
         route = {
             'p2p': 'CUDA P2P (stock NCCL through VRAM)',
             'p2p-580': 'CUDA P2P on NVIDIA\'s driver 580 (two cards of one older generation)',
-            'drm': 'DRMShare + the NCCL fork, card to card' + (
+            'drm': 'VRAMShare + the NCCL fork, card to card' + (
                 ' (the fork will time both directions and most likely read across: both cards on CPU lanes;'
                 ' in a job with a card behind a chipset every pair writes)'
                 if p.link == 'cpu' else ' (write mode: a card is behind a chipset or switch)'),
             'ram': 'plain NCCL through system RAM' + (
-                ': the data did not arrive, so neither P2P nor DRMShare between these two' if bad else
-                ': two cards behind one chipset cannot reach each other, with P2P or with DRMShare'
+                ': the data did not arrive, so neither P2P nor VRAMShare between these two' if bad else
+                ': two cards behind one chipset cannot reach each other, with P2P or with VRAMShare'
                 if p.link == 'same-chipset' else ': mining-board ASMedia switches carried no peer traffic'),
         }[p.route]
         print(f'    -> {route}')
@@ -715,7 +715,7 @@ def main():
                       '/etc/default/grub', 'sudo update-grub && sudo reboot']))
     bar_cmd = ('a BAR1 window as large as each card\'s memory',
                [f'# geforce-bar1-resize at every boot: {P2P_GUIDE}/blob/main/docs/procedure.md step 4b, or '
-                f'{DRMSHARE}/blob/main/docs/machine-setup.md step 3' +
+                f'{VRAMSHARE}/blob/main/docs/machine-setup.md step 3' +
                 ('; the RTX 20 cards\' USB-C functions out first (scripts/gpu-usbc-off)' if turing else '')])
     p2p_pairs = [p for p in pairs if p.route in ('p2p', 'p2p-580')]
     all_p2p_now = all(p.cuda for p in p2p_pairs) if p2p_pairs else False
@@ -796,33 +796,33 @@ def main():
                'two generations other than RTX 20 + RTX 30: CUDA refuses peer access between them')
         print(f'  CUDA P2P is impossible for these cards ({why}).')
         if 'drm' in routes:
-            print('  DRMShare + the NCCL fork: each card copies straight into (or reads straight from) the other\'s '
+            print('  VRAMShare + the NCCL fork: each card copies straight into (or reads straight from) the other\'s '
                   'memory through a dma-buf; NCCL programs use it through the fork, a drop-in libnccl.so.2.')
             print(f'  {mark(not small and not unlisted)} unlock BAR1 where the card allows it (each card\'s window at '
                   f'least as large as its memory): ' +
                   ('every card' if not small and not unlisted else ', '.join(
                       [f'{g.label} has {mib(g.bar1)}' for g in small] + [f'{g.label} unknown (not running)'
                                                                          for g in unlisted])) +
-                  f' ({DRMSHARE}/blob/main/docs/machine-setup.md, step 3; the fork also ran with 256 MiB windows)')
+                  f' ({VRAMSHARE}/blob/main/docs/machine-setup.md, step 3; the fork also ran with 256 MiB windows)')
             if small:
                 cmds.append(bar_cmd)
             usb = [g for g in turing if g.usbc]
             if [g for g in turing if not g.listed or g.bar1 < g.vram]:
                 print(f'  {mark(False if usb else None)} before that, the USB-C hack for the RTX 20 card'
-                      f'{"s" if len(turing) > 1 else ""} ({names(turing)}): DRMShare\'s scripts/gpu-usbc-off removes '
+                      f'{"s" if len(turing) > 1 else ""} ({names(turing)}): VRAMShare\'s scripts/gpu-usbc-off removes '
                       f'the USB-C functions that block the resize' + (f'; still present on {names(usb)}' if usb else ''))
-            print('  ' + iommu_line + f' ({DRMSHARE}/blob/main/docs/machine-setup.md, step 2)')
+            print('  ' + iommu_line + f' ({VRAMSHARE}/blob/main/docs/machine-setup.md, step 2)')
             page = 'volta-dmabuf.md' if old else 'dmabuf-615.md'
             branch_ok = (loaded and not open_modules and branch == 580) if old else (branch in (580, 595, 615))
-            print(f'  {mark(drmshare)} DRMShare: one nvidia-drm option, peer_vidmem_dmabuf=1, on NVIDIA\'s ' +
+            print(f'  {mark(vramshare)} VRAMShare: one nvidia-drm option, peer_vidmem_dmabuf=1, on NVIDIA\'s ' +
                   ('closed driver 580 (Volta, Pascal and Maxwell need it)' if old else 'driver 580, 595 or 615') +
-                  f' ({DRMSHARE}/blob/main/docs/{page})' +
+                  f' ({VRAMSHARE}/blob/main/docs/{page})' +
                   ('' if branch_ok else f'; driver {driver or "none"} ({mods} modules) is loaded now'))
-            print(f'  {"[done]" if boot else "[optional]"} DRMShare\'s nvidia-drm at every boot: its scripts/drmshare-boot '
+            print(f'  {"[done]" if boot else "[optional]"} VRAMShare\'s nvidia-drm at every boot: its scripts/vramshare-boot '
                   f'builds it, installs it next to the stock one and keeps it in step with kernel and driver updates '
-                  f'({DRMSHARE}/blob/main/docs/boot-install.md)' +
-                  ('; installed but not loaded yet: reboot' if boot and not drmshare else
-                   '; installed, but not for this kernel: sudo drmshare-boot check' if boot is False else ''))
+                  f'({VRAMSHARE}/blob/main/docs/boot-install.md)' +
+                  ('; installed but not loaded yet: reboot' if boot and not vramshare else
+                   '; installed, but not for this kernel: sudo vramshare-boot check' if boot is False else ''))
             noaccess = [g for g in gpus if g.render is False]
             render_ok = False if noaccess else (True if all(g.render for g in known) else None)
             root = os.geteuid() == 0
@@ -834,14 +834,14 @@ def main():
                 cmds.append(('the render group (the NCCL fork needs each process to open its card\'s render node)',
                              ['sudo usermod -aG render $USER   # then log out and in again']))
             fork = find_fork()
-            print(f'  {mark(bool(fork))} the NCCL fork, built for your cards ({DRMSHARE}/blob/main/docs/nccl.md, '
+            print(f'  {mark(bool(fork))} the NCCL fork, built for your cards ({VRAMSHARE}/blob/main/docs/nccl.md, '
                   f'step 1)' + (f': {fork} (from LD_PRELOAD / LD_LIBRARY_PATH)' if fork else '') + ', then:')
-            print('            export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304')
+            print('            export NCCL_VRAMSHARE_TRANSPORT=1 NCCL_VRAMSHARE_SPLIT_BYTES=4194304')
             print('            export LD_PRELOAD=<fork>/build/lib/libnccl.so.2   # PyTorch and vLLM bring their own NCCL')
             print('            export VLLM_NCCL_SO_PATH=$LD_PRELOAD                # vLLM only')
             print('  The fork checks every pair before using it (a pair that fails goes through system RAM) and picks '
                   'read or write mode by itself (read mode only when every pair of the job\'s cards reads faster); '
-                  'NCCL_DEBUG=INFO says "via DRM" and what it chose.')
+                  'NCCL_DEBUG=INFO says "via VRAM" and what it chose.')
         for p in pairs:
             if p.route == 'p2p-580':
                 print(f'  {p.a.label} + {p.b.label} ({p.a.arch}): CUDA P2P on NVIDIA\'s 580 with the IOMMU in '
@@ -872,7 +872,7 @@ def main():
     chip = [g for g in gpus if g.place == 'chipset']
     if len(chip) == 1:
         notes.append(f'{chip[0].label} is behind the chipset: fine on its own, but a second card behind the same '
-                     f'chipset could not reach it (with P2P or with DRMShare): put more cards on CPU lanes.')
+                     f'chipset could not reach it (with P2P or with VRAMShare): put more cards on CPU lanes.')
     if any(g.bar1 and g.bar1 < 256 << 20 for g in gpus):
         notes.append('A BAR1 window below 256 MiB: check Above 4G Decoding in the BIOS.')
     if notes:
@@ -880,8 +880,8 @@ def main():
         for n in notes:
             print(f'  - {n}')
     print_cmds(cmds, ubuntu)
-    print(f'\nThe same questions as a picture: {DRMSHARE}#which-setup-for-your-cards. Something wrong with DRMShare? '
-          f'{DRMSHARE}/issues, and plain NCCL through system RAM meanwhile: slower, never wrong.')
+    print(f'\nThe same questions as a picture: {VRAMSHARE}#which-setup-for-your-cards. Something wrong with VRAMShare? '
+          f'{VRAMSHARE}/issues, and plain NCCL through system RAM meanwhile: slower, never wrong.')
     return 1 if any(isinstance(p.test, dict) and any(w for w, _ in p.test.values()) for p in pairs) else 0
 
 

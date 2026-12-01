@@ -1,13 +1,13 @@
 # scripts
 
-- [`drmshare-boot`](drmshare-boot) with [`boot/`](boot): DRMShare's `nvidia-drm` at every boot
+- [`vramshare-boot`](vramshare-boot) with [`boot/`](boot): VRAMShare's `nvidia-drm` at every boot
   ([boot-install.md](../docs/boot-install.md)).
 - [`gpu-usbc-off`](gpu-usbc-off): for Turing cards. It removes the USB-C functions that block the BAR1 resize
   ([machine-setup.md](../docs/machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory)).
 
 The steps as scripts, for a test machine:
 
-- [`drv-test.sh`](drv-test.sh): builds DRMShare's `nvidia-drm` for the running driver and runs every test: D1-D3 in
+- [`drv-test.sh`](drv-test.sh): builds VRAMShare's `nvidia-drm` for the running driver and runs every test: D1-D3 in
   one go.
 - [`switch-driver.sh`](switch-driver.sh): another Ubuntu driver branch.
 - [`run-driver.sh`](run-driver.sh): NVIDIA's `.run` installer for branches Ubuntu does not package.

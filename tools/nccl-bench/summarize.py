@@ -36,9 +36,9 @@ def rng(v, d=2):
     lo, hi = min(v), max(v)
     return f'{lo:.{d}f}' if abs(hi - lo) < 10 ** -d else f'{lo:.{d}f}-{hi:.{d}f}'
 order = ['stock', 'p2p', 'fork', 'write', 'auto', 'mix', 'alldrm']
-names = {'stock': 'stock NCCL (host memory)', 'fork': 'fork, two lanes (DRMShare)', 'mix': 'fork, two lanes + mix 1:3, 4 ch',
+names = {'stock': 'stock NCCL (host memory)', 'fork': 'fork, two lanes (VRAMShare)', 'mix': 'fork, two lanes + mix 1:3, 4 ch',
          'alldrm': 'fork, every size card to card', 'p2p': 'stock NCCL, CUDA P2P',
-         'write': 'fork, write mode (NCCL_DRMSHARE_AUTO_PULL=0)', 'auto': 'fork, automatic read/write choice'}
+         'write': 'fork, write mode (NCCL_VRAMSHARE_AUTO_PULL=0)', 'auto': 'fork, automatic read/write choice'}
 for gpus in sorted({k[0] for k in data}, key=lambda g: (len(g), g)):
     print(f'\n### GPUs {",".join(gpus)}\n')
     hdr = '| build, setting | process | ' + ' | '.join(fmt_size(s) + (' (us)' if s < 4194304 else ' (GB/s)') for s in sizes) + ' | checked |'

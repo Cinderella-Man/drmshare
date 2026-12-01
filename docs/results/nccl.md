@@ -24,11 +24,61 @@ Every measurement behind [nccl.md](../nccl.md), with its machine, driver and dat
 > pair ([with real CUDA P2P too](../nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)); GPT training
 > ran 20-26 % faster than stock NCCL through host RAM on pairs CUDA cannot connect
 > ([training](#training-a-gpt-model-pytorch-ddp)).
+> **Since 2026-12-01 the small calls go card to card too** (`NCCL_VRAMSHARE_DIRECT=1`): with the two lanes, the fastest
+> route at every size on both test machines, vLLM on two RTX 3090s faster than with CUDA P2P (prompts 107 %, token
+> generation 100 %), small calls on a Tesla V100 + RTX 3090 18-25 % faster than through host memory
+> ([direct mode](#direct-mode-and-the-combined-mode)).
+
+## Direct mode and the combined mode
+
+2026-12-01, the fork's branch `2.32.7-vramshare` (direct mode, [nccl.md](../nccl.md#direct-mode-small-calls-card-to-card-too)).
+Every route on one build, chosen by its settings; CUDA P2P switched off (`NCCL_P2P_DISABLE=1`) where the driver would
+offer it, as on a pair CUDA cannot connect. **Host memory** = NCCL's own path; **published** = the two lanes with copy
+engines (`NCCL_VRAMSHARE_SPLIT_BYTES=4194304`); **direct** = `NCCL_VRAMSHARE_DIRECT=1` alone; **combined** = both
+settings. One process per GPU; every result of every size checked, back-to-back tests (5,000 calls per size, 8 B to
+16 MiB) on every set of cards, 0 wrong, no Xid.
+
+**Two RTX 3090s** (PCIe 4.0 x8 each, CPU lanes; driver 615 with VRAMShare's `nvidia-drm`), all-reduce, time in µs up
+to 2 MiB, bus bandwidth in GB/s above:
+
+| Route | 8 B | 32 KiB | 128 KiB | 2 MiB | 8 MiB | 32 MiB | 128 MiB |
+|---|---|---|---|---|---|---|---|
+| host memory | 8.82 | 33.25 | 45.70 | 317.99 | 6.96 | 7.04 | 7.06 |
+| published | 7.79 | 17.20 | 44.90 | 315.15 | 9.67 | 10.46 | 10.86 |
+| direct | 7.75 | 14.17 | 35.51 | 257.95 | 8.57 | 8.64 | 8.72 |
+| **combined** | **7.71** | **14.26** | **35.43** | **258.17** | **9.53** | **10.36** | **10.84** |
+| CUDA P2P (the P2P guide's driver) | 7.52 | 28.05 | 39.43 | 256.88 | 8.73 | 8.82 | 8.88 |
+
+vLLM 0.34.0, Qwen2.5-1.5B-Instruct, tensor parallel 2 on the same two cards, tokens per second:
+
+| Workload | CUDA P2P | host memory | published | direct | **combined** |
+|---|---|---|---|---|---|
+| prompts | 23,639 | 21,208 | 25,214 | 23,476 | **25,236 (107 % of P2P)** |
+| generating, 32 streams | 5,139 | 4,722 | 4,848 | 5,122 | **5,140 (100 %)** |
+| generating, one stream | 264.9 | 254.0 | 254.7 | 265.1 | **265.1 (100 %)** |
+| mixed | 21,153 | 18,856 | 22,232 | 20,970 | **22,546 (107 %)** |
+
+Answers: in vLLM's batch-invariant mode direct mode gave the same answers as CUDA P2P on all four workloads.
+
+**A Tesla V100 + RTX 3090** (both PCIe 3.0 x4 on one split CPU slot; NVIDIA's closed 580; CUDA has no peer access
+here), all-reduce:
+
+| Route | 8 B | 32 KiB | 128 KiB | 2 MiB | 32 MiB | 128 MiB |
+|---|---|---|---|---|---|---|
+| host memory | 11.12 | 40.94 | 100.66 | 2.00 | 2.07 | 2.09 |
+| published | 11.16 | 41.33 | 100.76 | 1.97 | 2.70 | 2.75 |
+| direct | 10.28 | 33.55 | 76.35 | 2.46 | 2.50 | 2.45 |
+| **combined** | **10.38** | **33.64** | **76.35** | **2.48** | **2.70** | **2.75** |
+
+GPT-125M training (PyTorch DDP, 30 steps), ms per step: host memory 265.2 / 265.5, published 217.7 / 217.7, direct
+259.8 / 258.5, **combined 217.8 / 218.0**; deterministic final weights identical on every route. With the RTX 2060
+(PCIe 3.0 x4 behind the chipset) and the V100, combined: 32.75 against 46.82 µs at 32 KiB, 2.70 against 1.85 GB/s at
+128 MiB. All three cards: 13.27 against 15.71 µs for small calls; large calls at the slowest link's speed on every route.
 
 ## Tesla V100 + RTX 3090: all-reduce and llama.cpp
 
 Tesla V100 (PCIe 3.0 x4, a slot wired through the board's chipset) + RTX 3090 (PCIe 4.0 x16), NVIDIA's closed driver
-580.178.04 with DRMShare's `nvidia-drm`, NCCL 2.32.6, 2026-11-26. Every NCCL result checked; every llama.cpp
+580.178.04 with VRAMShare's `nvidia-drm`, NCCL 2.32.6, 2026-11-26. Every NCCL result checked; every llama.cpp
 comparison with identical perplexity, chunk for chunk.
 
 NCCL's `all_reduce_perf`, two cards:
@@ -36,7 +86,7 @@ NCCL's `all_reduce_perf`, two cards:
 | | 8 B | 2 MiB | 8 MiB | 128 MiB |
 |---|---|---|---|---|
 | NCCL (shared memory in host RAM) | 13.6 µs | 1.75 GB/s | 1.80 GB/s | 1.82 GB/s |
-| this fork, `readback` with the V100 in `NCCL_DRMSHARE_NOREAD` (it fetches its data itself) | 13.0 µs | 1.52 GB/s | 1.94 GB/s | 1.94 GB/s |
+| this fork, `readback` with the V100 in `NCCL_VRAMSHARE_NOREAD` (it fetches its data itself) | 13.0 µs | 1.52 GB/s | 1.94 GB/s | 1.94 GB/s |
 | **this fork, `release`** (an opt-in since 2026-11-27: fast links only) | 13.0 µs | **2.18 GB/s** | **2.60 GB/s** | **2.63 GB/s** |
 
 The ceiling is the V100's PCIe 3.0 x4 slot with both directions busy, about 2.8 GB/s: these numbers measure the slot as
@@ -67,9 +117,9 @@ Why [step 5](../nccl.md#5-check-that-the-results-are-right) runs it: nccl-tests'
 ## Release tests
 
 `v2.32.7-drmshare.2` (one commit more than `.1`: the line on standard error, [Check that it is used](../nccl.md#4-check-that-it-is-used))
-was tested before release on both test machines: the Tesla V100 + RTX 3090 + RTX 2060 (closed 580, DRMShare's
+was tested before release on both test machines: the Tesla V100 + RTX 3090 + RTX 2060 (closed 580, VRAMShare's
 `nvidia-drm`, both builds, the CUDA 12 one on the V100: 54 runs) and the three RTX 3090s of the tables below (the P2P
-guide's patched 615 with DRMShare's option, DRMShare alone and beside real CUDA P2P: 43 runs): every result right, the
+guide's patched 615 with VRAMShare's option, VRAMShare alone and beside real CUDA P2P: 43 runs): every result right, the
 deterministic training weights and vLLM's batch-invariant answers the same as `.1`'s, the same speed. `.1` itself had
 passed 69 runs on the three RTX 3090s.
 
@@ -78,7 +128,7 @@ passed 69 runs on the three RTX 3090s.
 **Where CUDA P2P is possible, take it**: it needs no fork, and it is the fastest for decode. The fork comes close to
 it in write mode, and between two cards on CPU lanes its read mode passes it on large transfers (next section). Three
 RTX 3090s on an X570 board (one behind the chipset, PCIe 4.0 x4; two on CPU lanes, x8), Ubuntu's driver 615 with
-DRMShare's `nvidia-drm` for the fork and for stock NCCL through host memory, the P2P guide's patched driver for real
+VRAMShare's `nvidia-drm` for the fork and for stock NCCL through host memory, the P2P guide's patched driver for real
 CUDA P2P; the fork in write mode on every pair, as before its choice of read or write mode:
 
 | | stock NCCL + CUDA P2P (patched driver) | **this fork, write mode** | stock NCCL through host memory |
@@ -136,7 +186,7 @@ below; [how](../nccl.md#with-volta-forevers-main-one-process)):
   | **the fork, one process tree** (two runs) | **8,229-8,232 (+15.6 %)** | **2,358-2,361 (+7.0 %)** | 198 | **7,722-7,723 (+14.8 %)** |
   | the fork, one process per card | 8,155 | 2,375 | 198 | 7,657 |
 
-  The fork against stock NCCL in the same layout; the fork's runs with DRMShare's `nvidia-drm` in, which caps the RTX
+  The fork against stock NCCL in the same layout; the fork's runs with VRAMShare's `nvidia-drm` in, which caps the RTX
   3090 at 250 W here, as in every fork run on this page (stock NCCL ran at 350 W; one process per card gave stock NCCL
   the same speed at 250 W on 2026-11-29). The fork read across in both directions ("reading across 5.50 GB/s: read
   mode", every rank pulling), its answers identical to stock NCCL's in the same layout, all four workloads.
@@ -278,12 +328,12 @@ patched driver:
 ## Maxwell: a GTX 750 Ti with an RTX 3090
 
 The fork on a GTX 750 Ti (GM107, Maxwell, 2 GB, 256 MB window) in a PCIe 3.0 x4 chipset slot and an RTX 3090 (PCIe 4.0
-x16), NVIDIA's closed 580.178.04 with DRMShare's `nvidia-drm` ([volta-dmabuf.md](copies.md#gtx-750-ti--rtx-3090-maxwell--ampere-no-v100)),
+x16), NVIDIA's closed 580.178.04 with VRAMShare's `nvidia-drm` ([volta-dmabuf.md](copies.md#gtx-750-ti--rtx-3090-maxwell--ampere-no-v100)),
 2026-11-27. Built with Ubuntu's CUDA 12.4 for `compute_50` + `sm_86` (NCCL builds for sm_50; nccl-tests' all-to-all
 test needs sm_60 and up, so build `all_reduce_perf` alone: `make -C src MPI=0 ... ../build/all_reduce_perf`).
 
-- **The transport comes up on the Maxwell card** (`DRMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 750 Ti`,
-  connections `via DRM`). `all_reduce_perf`, every result checked, 0 wrong:
+- **The transport comes up on the Maxwell card** (`VRAMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 750 Ti`,
+  connections `via VRAM`). `all_reduce_perf`, every result checked, 0 wrong:
 
   | | 8 B | 2 MiB | 8 MiB | 128 MiB |
   |---|---|---|---|---|
@@ -298,7 +348,7 @@ test needs sm_60 and up, so build `all_reduce_perf` alone: `make -C src MPI=0 ..
   **`readback`, 0 wrong in 48 runs** (over 480,000 all-reduces, 59 billion elements checked). The cause is not known
   (the 750 Ti's writes through its window seen out of order?); the V100 + RTX 3090 never showed it (above). This and
   the slow-link failures made `readback` the default ([safe by default](../nccl-reference.md#safe-by-default-every-pair-checked-readback-everywhere)).
-- **llama.cpp's CUDA backend runs across the pair** (llama.cpp-drmshare, `-sm tensor`): Qwen3-0.6B perplexity identical
+- **llama.cpp's CUDA backend runs across the pair** (llama.cpp-vramshare, `-sm tensor`): Qwen3-0.6B perplexity identical
   through the fork and through stock NCCL, chunk for chunk; Qwen3.8-27B UD-Q3_K_XL split 1:23 with MTP and DFlash2
   drafting, every answer identical through the fork and through stock NCCL. Use `-ub 512`: at 2048 the 750 Ti's 2 GB
   runs out. It is slow, though: the 750 Ti's compute holds every step back.
@@ -314,9 +364,9 @@ test needs sm_60 and up, so build `all_reduce_perf` alone: `make -C src MPI=0 ..
 ## Three RTX 3090s on driver 615: a four-hour stress
 
 The fork's first run beyond two cards, and its first on driver 615: three RTX 3090s (one in a PCIe 4.0 x4 chipset slot,
-two on PCIe 4.0 x8 CPU lanes, 250 W caps) on Ubuntu's stock `nvidia.ko` 615.71.09 with DRMShare's 615 `nvidia-drm`
-([dmabuf-615.md](../dmabuf-615.md)), no CUDA P2P, 2026-11-27. NCCL builds a ring 0 -> 1 -> 2 -> 0 `via DRM`, the chipset
-card included. llama.cpp-drmshare with Qwen3.8-27B Q8_0 and Qwen3.8-Flash-Next IQ3_S, `llama-server` sessions of six
+two on PCIe 4.0 x8 CPU lanes, 250 W caps) on Ubuntu's stock `nvidia.ko` 615.71.09 with VRAMShare's 615 `nvidia-drm`
+([dmabuf-615.md](../dmabuf-615.md)), no CUDA P2P, 2026-11-27. NCCL builds a ring 0 -> 1 -> 2 -> 0 `via VRAM`, the chipset
+card included. llama.cpp-vramshare with Qwen3.8-27B Q8_0 and Qwen3.8-Flash-Next IQ3_S, `llama-server` sessions of six
 requests (one of them an 8,000-token prompt), temperature 0, every answer compared byte for byte; 4 h 12 min:
 
 | Setting | Sessions | Generation, tokens/s | Answers vs stock NCCL |
@@ -354,19 +404,19 @@ The numbers above for this pair are with the V100 in the PCIe 3.0 x4 chipset slo
 slot. A reader asked for the other way round: the RTX 3090 in the chipset slot, the V100 in the CPU slot (PCIe 3.0
 x16). Same scripts, builds and settings, Qwen3.8-27B Q8_0, tokens/s, prompt 2048 / generation:
 
-![Tesla V100 + RTX 3090, llama.cpp routes in both slot layouts (prompt 2048 / generation, tokens/s). V100 x4 and RTX 3090 x16 against RTX 3090 x4 and V100 x16: 1 Vulkan through host RAM 347 / 27.9 against 474 / 30.2; 2 Vulkan + DRMShare 412 / 28.9 against 388 / 30.3; 3 CUDA, llama.cpp's own all-reduce 647 / 34.7 against 787 / 36.2; 4 CUDA + NCCL 720 / 33.2 against 878 / 35.2; 5 CUDA + this fork 932 / 33.1 against 926 / 35.2; 6 llama.cpp-drmshare's changes with NCCL, -ts 3/1, 974-984 / 33.8 against 992-1,037 / 31.6; 7 the same with this fork 1,017-1,028 / 33.7 against 1,033-1,040 / 31.6; 8 the changes at -ts 3/2 925 / 37.3 against 1,035-1,040 / 36.2](../assets/llama-routes-v100-3090-swapped.png)
+![Tesla V100 + RTX 3090, llama.cpp routes in both slot layouts (prompt 2048 / generation, tokens/s). V100 x4 and RTX 3090 x16 against RTX 3090 x4 and V100 x16: 1 Vulkan through host RAM 347 / 27.9 against 474 / 30.2; 2 Vulkan + VRAMShare 412 / 28.9 against 388 / 30.3; 3 CUDA, llama.cpp's own all-reduce 647 / 34.7 against 787 / 36.2; 4 CUDA + NCCL 720 / 33.2 against 878 / 35.2; 5 CUDA + this fork 932 / 33.1 against 926 / 35.2; 6 llama.cpp-vramshare's changes with NCCL, -ts 3/1, 974-984 / 33.8 against 992-1,037 / 31.6; 7 the same with this fork 1,017-1,028 / 33.7 against 1,033-1,040 / 31.6; 8 the changes at -ts 3/2 925 / 37.3 against 1,035-1,040 / 36.2](../assets/llama-routes-v100-3090-swapped.png)
 
 - **Every route through host RAM gains** (+22-37 % on prompts): the V100, the slower card, now moves its data over
   x16. Routes that copy card to card still cross the RTX 3090's x4 link, so they gain nothing, and **this fork's lead
   over stock NCCL shrinks from +29 % to +5 % or less**.
-- **Best in this layout: llama.cpp-drmshare's changes with stock NCCL at `-ts 3/2`, about 1,038 / 36.2**, one setting
+- **Best in this layout: llama.cpp-vramshare's changes with stock NCCL at `-ts 3/2`, about 1,038 / 36.2**, one setting
   for prompts and chat. Perplexity: the fork identical to stock NCCL chunk for chunk, in both layouts.
 - So with a V100 and a GeForce card: put the V100 in the x16 slot if you can, and use stock NCCL; the fork pays off
   when the slower card has to sit behind the narrow link.
 
 ## Three generations: a V100, a GTX 1650 SUPER and an RTX 3090
 
-One machine, NVIDIA's closed 580.178.04 with DRMShare's `nvidia-drm`, 2026-11-27: a Tesla V100 (Volta) in the CPU slot
+One machine, NVIDIA's closed 580.178.04 with VRAMShare's `nvidia-drm`, 2026-11-27: a Tesla V100 (Volta) in the CPU slot
 (PCIe 3.0 x16), an RTX 3090 (Ampere) in the chipset's x16-size slot (PCIe 3.0 x4), and a GTX 1650 SUPER (Turing, TU116,
 4 GB) on a USB-cable x1 riser in a chipset x1 slot, held at 2.5 GT/s
 ([troubleshooting](../troubleshooting.md#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it)),
@@ -379,14 +429,14 @@ three cards, use stock NCCL (shared host memory), which never needs one card to 
 
 **On the V100 + GTX 1650 SUPER pair** (both reached through the CPU; `CUDA_VISIBLE_DEVICES` hiding the 3090):
 
-- The transport comes up (`DRMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, connections `via DRM`).
+- The transport comes up (`VRAMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, connections `via VRAM`).
 - **`release` ordering let wrong values through on every run**: up to 6.5 % of the elements at 64-256 KiB, on both
   cards. **`readback`: 0 wrong** in every check below. A likely reason is the slow link, which widens the gap between
   the data landing and the "data ready" mark; the V100 + RTX 3090 at x4 never showed it.
-- With `NCCL_DRMSHARE_ORDER=readback` and `NCCL_DRMSHARE_SPLIT_BYTES=4194304`: the back-to-back test card to card
+- With `NCCL_VRAMSHARE_ORDER=readback` and `NCCL_VRAMSHARE_SPLIT_BYTES=4194304`: the back-to-back test card to card
   (64 KiB-4 MiB x 3,000) and through the two lanes (4-16 MiB x 300), f32 and bf16, **0 wrong**; `all_reduce_perf`
   with every result checked, 0 wrong (0.13 GB/s for stock NCCL, 0.18-0.19 GB/s for the fork: the riser's limit).
-- llama.cpp-drmshare, Qwen3.8-27B UD-Q3_K_XL split 1:11 (the 1650 SUPER's 4 GB): perplexity **identical** to stock NCCL
+- llama.cpp-vramshare, Qwen3.8-27B UD-Q3_K_XL split 1:11 (the 1650 SUPER's 4 GB): perplexity **identical** to stock NCCL
   chunk for chunk; `llama-server` with MTP 3 and with a DFlash2 draft, **every answer identical** to stock NCCL (5 of 5
   each, with the same drafted and accepted counts).
 
@@ -418,8 +468,8 @@ Ti + RTX 3090 + V100, and a ring over four generations, in [three-generations.md
 bifurcation splitter in the CPU slot (x16 -> 4 x x4, Gen 3; the board's lane setting x4x4x4x4 and its speed Gen3): each
 card on its own CPU port at PCIe 3.0 x4, nothing behind the chipset. Now every pair reaches every other
 (memory sharing 3.30 GB/s each way, all six directions at once 196 GB checked, 0 wrong), and the fork builds one ring
-over Turing, Ampere and Volta (`DRMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, `1 = ... RTX 3090`,
-`2 = Tesla V100`, six connections `via DRM`):
+over Turing, Ampere and Volta (`VRAMShare: CUDA device 0 = Vulkan NVIDIA GeForce GTX 1650 SUPER`, `1 = ... RTX 3090`,
+`2 = Tesla V100`, six connections `via VRAM`):
 
 - **Correct**: the back-to-back test card to card and through the two lanes, f32 and bf16, 0 wrong; `all_reduce_perf`
   over three cards, every result checked, 0 wrong; perplexity identical to stock NCCL chunk for chunk; `llama-server`
@@ -446,8 +496,8 @@ Tested on four cards in one machine, NVIDIA's closed 580.178.04: a GTX 1070 Ti (
 
 - **The check** ran on the four pairs NCCL's ring connects, writes and read-backs both ways, all passed; it adds about
   0.15 s per pair to the start.
-- **The fallback**: one pair refused on purpose (`NCCL_DRMSHARE_TEST_REFUSE`, a test setting): that pair's two
-  connections went `via SHM/direct`, the other six `via DRM`, 0 wrong. Every pair refused for real (DRMShare's option
+- **The fallback**: one pair refused on purpose (`NCCL_VRAMSHARE_TEST_REFUSE`, a test setting): that pair's two
+  connections went `via SHM/direct`, the other six `via VRAM`, 0 wrong. Every pair refused for real (VRAMShare's option
   switched off, so no card can import another's memory): the warning names the cause, everything goes through host
   memory at stock NCCL's speed, 0 wrong. Before this change the first was a hard error at the first large all-reduce,
   and a pair behind one chipset gave wrong results without any error.
@@ -492,7 +542,7 @@ The same four cards as above (GTX 1070 Ti, RTX 2060, RTX 3090, V100, PCIe 3.0 x4
   | **the fork, mix `1:3` with four channels** | **2.15** | **2.24** |
   | the fork, mix `3:1` with four channels | 1.64 | 2.06 |
 
-- llama.cpp-drmshare, Qwen3.8-27B Q8_0, `-sm tensor -ub 2048`, prompt 2048 tokens/s (2 rounds); generation was the same
+- llama.cpp-vramshare, Qwen3.8-27B Q8_0, `-sm tensor -ub 2048`, prompt 2048 tokens/s (2 rounds); generation was the same
   on every route (20.1-20.6 on four power-capped cards, 32.1-32.3 on the pair):
 
   | | four cards (`-ts 4/3/16/23`, power-capped) | RTX 3090 + V100 (`-ts 12/15`) |

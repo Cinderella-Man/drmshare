@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Problems that came up with DRMShare and the programs that use it, each with its symptom, its cause where known, and
+Problems that came up with VRAMShare and the programs that use it, each with its symptom, its cause where known, and
 what to do.
 
 | Symptom | Section |
@@ -99,7 +99,7 @@ was byte-exact ([the P2P guide's issue #5](https://github.com/Cinderella-Man/how
 **Symptom:** the import works and the copy engine "finishes", but no word arrives. Nothing is logged: no IOMMU fault,
 no PCIe error, no GPU error.
 
-**Cause:** DRMShare removes NVIDIA's software refusals, not the hardware's. The data still travels from one card to
+**Cause:** VRAMShare removes NVIDIA's software refusals, not the hardware's. The data still travels from one card to
 the other over PCIe, and the board has to route it. Some boards do not.
 
 Tested on the P106-090 mining board from
@@ -126,8 +126,8 @@ is known per board: [boards.md](https://github.com/Cinderella-Man/how-to-enable-
 
 ## The machine resets: `data fabric sync flood`
 
-Seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with DRMShare's `nvidia-drm`, 2026-11-29),
-with the [NCCL fork](nccl.md) and both cards of a pair named in `NCCL_DRMSHARE_NOREAD`: an RTX 3090 behind the chipset
+Seen once, on the test rig's B550 board (Ryzen 9 3900X, NVIDIA's closed 580 with VRAMShare's `nvidia-drm`, 2026-11-29),
+with the [NCCL fork](nccl.md) and both cards of a pair named in `NCCL_VRAMSHARE_NOREAD`: an RTX 3090 behind the chipset
 (PCIe 3.0 x4) and an RTX 2060 (TU104) on CPU lanes.
 
 **Symptom:** the whole machine freezes and resets. The kernel log just stops, with nothing from the kernel before it;
@@ -146,7 +146,7 @@ journalctl -k -b | grep -e "reset reason" -e "Machine Check"
 ```
 
 **When:** two cards' copy engines read each other's memory at the same time, through the chipset. That is what
-`NCCL_DRMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's memory,
+`NCCL_VRAMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's memory,
 and neither writes. On the same board, one run each:
 
 | Pair, both cards reading the other's memory at once | Result |
@@ -166,7 +166,7 @@ reads in both directions through the B550 chipset at once, and both had the RTX 
 reason. One run is not enough to tell, and the RTX 3090 + V100 shows that not every such pair resets.
 
 **What to do:** when one card of a pair is behind an AMD chipset, have each card write into the other's memory rather
-than both read. With the NCCL fork, never name both cards of such a pair in `NCCL_DRMSHARE_NOREAD`: the value names
+than both read. With the NCCL fork, never name both cards of such a pair in `NCCL_VRAMSHARE_NOREAD`: the value names
 every card whose bus id contains it, so use a part only one card's bus id has (`04:00`), not one every card shares
 (`0000:`). Naming one card, such as a Tesla V100 in a chipset slot
 ([above](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory)), keeps the large reads to
@@ -310,7 +310,7 @@ hand; a reboot returns to Ubuntu's module:
 ```bash
 cp -a /usr/src/nvidia-595.99.02 ~/nv595-reg
 cd ~/nv595-reg
-patch -p1 < ~/drmshare/patches/595-per-device-registry-keys.diff
+patch -p1 < ~/vramshare/patches/595-per-device-registry-keys.diff
 make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 sudo systemctl stop gdm nvidia-persistenced
 sudo rmmod nvidia_drm nvidia_uvm nvidia_modeset nvidia
@@ -320,7 +320,7 @@ sudo insmod nvidia-uvm.ko
 ```
 
 Put your own cards' addresses in the `pci=` groups (`lspci -D -d 10de::0300`). `insmod` does not read
-`/etc/modprobe.d`, so the keys go on its command line. Then load DRMShare's `nvidia-drm` as usual (if the stock one
+`/etc/modprobe.d`, so the keys go on its command line. Then load VRAMShare's `nvidia-drm` as usual (if the stock one
 came back with `nvidia-modeset`, `rmmod nvidia_drm` first). Expected: `sudo tools/bar1_probe 1 1024 11` maps
 `11.00 GiB` on the RTX 3060 with `NVRM lines +0`, with only the per-card keys; giving only the 3060 a key works too,
 and a per-card `RMForceStaticBar1=1` for the first card still reaches it (2 GiB on the RTX 2060). Not published as a
@@ -334,38 +334,38 @@ driver branch.
 is loaded), and the kernel log has `nvidia_drm: unknown parameter 'peer_vidmem_dmabuf' ignored`. The desktop works as
 before; memory sharing does not (the import is refused: `no common memory type`).
 
-**Cause:** that kernel went back to the stock `nvidia-drm`, on purpose. `drmshare-boot check` names the reason; the
+**Cause:** that kernel went back to the stock `nvidia-drm`, on purpose. `vramshare-boot check` names the reason; the
 usual ones:
 
-- **The driver changed outside apt** (`dpkg -i`, a `dkms` command by hand, a `.run` installer), so DRMShare's module no
-  longer matched it: the boot check (`drmshare-guard.service`) set it aside before udev loaded the driver. Its line in
-  `/etc/drmshare/fallbacks.log` and `journalctl -b -u drmshare-guard` say what did not match (`version`, `vermagic`,
+- **The driver changed outside apt** (`dpkg -i`, a `dkms` command by hand, a `.run` installer), so VRAMShare's module no
+  longer matched it: the boot check (`vramshare-guard.service`) set it aside before udev loaded the driver. Its line in
+  `/etc/vramshare/fallbacks.log` and `journalctl -b -u vramshare-guard` say what did not match (`version`, `vermagic`,
   a symbol's version).
 - **A rebuild failed** after a kernel or driver update through apt: the new driver's source is missing
-  (`/usr/src/nvidia-<version>`), the kernel's headers are missing, or the DRMShare change does not apply to a new
-  driver release. The log is `/var/lib/drmshare/sync-<kernel>.log`.
-- **`drmshare=off`** was on the kernel command line once: that kernel stays on the stock module until it is turned on
+  (`/usr/src/nvidia-<version>`), the kernel's headers are missing, or the VRAMShare change does not apply to a new
+  driver release. The log is `/var/lib/vramshare/sync-<kernel>.log`.
+- **`vramshare=off`** was on the kernel command line once: that kernel stays on the stock module until it is turned on
   again.
 - **A new kernel booted before its build**: kernels installed outside apt and its kernel hooks.
 
 **Fix:** rebuild for every kernel, then reboot:
 
 ```bash
-sudo drmshare-boot sync
-sudo drmshare-boot check
+sudo vramshare-boot sync
+sudo vramshare-boot check
 ```
 
-`check` must end in `BOOT INSTALL OK` (after `drmshare=off`: `sudo drmshare-boot install --yes`). If the build fails,
-its log says why; a driver release the change does not apply to stays on the stock module until DRMShare has a
+`check` must end in `BOOT INSTALL OK` (after `vramshare=off`: `sudo vramshare-boot install --yes`). If the build fails,
+its log says why; a driver release the change does not apply to stays on the stock module until VRAMShare has a
 version for it ([dmabuf-drivers.md](dmabuf-drivers.md)).
 
-**`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u drmshare-guard` says `nvidia-drm is already
+**`nvidia-drm` already loaded from the initramfs:** if `journalctl -b -u vramshare-guard` says `nvidia-drm is already
 loaded (from the initramfs?)`, the initramfs carries the NVIDIA driver again (a dracut setting removed). Leave it out
 as in [machine-setup.md step 3](machine-setup.md#3-a-window-at-least-as-large-as-each-cards-memory) and reboot.
 
 ## NCCL: every pair goes through host memory, only in a service
 
-**Symptom:** the NCCL fork with `NCCL_DRMSHARE_TRANSPORT=1` takes DRMShare when you run a program yourself, but the same
+**Symptom:** the NCCL fork with `NCCL_VRAMSHARE_TRANSPORT=1` takes VRAMShare when you run a program yourself, but the same
 program started as a systemd service (or in a container) is as slow as host memory, and says nothing: services often
 leave `NCCL_DEBUG` unset, and the fork's warning is a WARN line. Seen on three RTX 3090s, 2026-11-30: a model server
 running as its own user held none of `nvidia_drm`'s buffers.
@@ -382,5 +382,5 @@ sudo awk 'NR > 3 && /^[0-9]/ {print $1, $5}' /sys/kernel/debug/dma_buf/bufinfo |
 ```
 
 The fork's buffers are exported by `nvidia_drm`, 16 MiB each (`16777216`), one per pair and direction. From release
-`v2.32.7-drmshare.2` the fork also writes the first pair without DRMShare to standard error, once, when `NCCL_DEBUG` is
+`v2.32.7-drmshare.2` the fork also writes the first pair without VRAMShare to standard error, once, when `NCCL_DEBUG` is
 off ([nccl.md, Check that it is used](nccl.md#4-check-that-it-is-used)).

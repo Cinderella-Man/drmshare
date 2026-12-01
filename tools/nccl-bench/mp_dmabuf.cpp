@@ -7,10 +7,10 @@
 //   writer (GPU B): plays the NCCL sender.
 // Modes (what the fork calls them):
 //   push: the owner exports its memory as a dma-buf and sends the fd over a Unix socket (SCM_RIGHTS); the writer's
-//         Vulkan imports it (through DRMShare's nvidia-drm when A != B) and B's copy engine writes into A's memory,
+//         Vulkan imports it (through VRAMShare's nvidia-drm when A != B) and B's copy engine writes into A's memory,
 //         then reads 4 bytes back (the fork's default `readback` ordering), then raises `tail` in shared host memory.
 //   pull: the writer exports its own (filled) memory; the owner imports it and pulls with A's copy engine (the fork's
-//         NCCL_DRMSHARE_NOREAD path).
+//         NCCL_VRAMSHARE_NOREAD path).
 // The control block (tail: writer -> owner, head: owner -> writer) is a memfd mapped by both processes, also passed as
 // an fd: no /dev/shm and no IPC namespace needed, only the socket. Round r: the writer waits head == r-1, moves a
 // pattern unique to (round, word), raises tail = r; the owner waits tail == r, copies its memory out and checks
@@ -253,7 +253,7 @@ static bool import_dmabuf(Gpu& g, int fd, VkDeviceSize size, Buf& out) {
   printf("[%s] import: memory types allowed 0x%x (buffer 0x%x, dma-buf 0x%x)\n", g_role, bits, req.memoryTypeBits,
          fdp.memoryTypeBits);
   if (!bits) {
-    printf("[%s] cannot import the other process's dma-buf: no common memory type (DRMShare's nvidia-drm with "
+    printf("[%s] cannot import the other process's dma-buf: no common memory type (VRAMShare's nvidia-drm with "
            "peer_vidmem_dmabuf=1 loaded?)\n", g_role);
     close(fd);
     return false;
@@ -345,7 +345,7 @@ static sockaddr_un sock_addr(const char* name, socklen_t* len) {
   sockaddr_un a{};
   a.sun_family = AF_UNIX;
   a.sun_path[0] = 0;  // abstract (Linux): no file, scoped by the network namespace, as NCCL's default
-  snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "drmshare-mp-%s", name);
+  snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "vramshare-mp-%s", name);
   *len = (socklen_t)(offsetof(sockaddr_un, sun_path) + 1 + strlen(a.sun_path + 1));
   return a;
 }
@@ -429,7 +429,7 @@ static int run_owner(int gpu, const char* sock, uint64_t bytes, uint32_t rounds,
   sockaddr_un addr = sock_addr(sock, &alen);
   int ls = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   if (ls < 0 || bind(ls, (sockaddr*)&addr, alen) != 0 || listen(ls, 1) != 0) {
-    fprintf(stderr, "[owner] socket @drmshare-mp-%s: %s\n", sock, strerror(errno));
+    fprintf(stderr, "[owner] socket @vramshare-mp-%s: %s\n", sock, strerror(errno));
     return 2;
   }
   Gpu g;
@@ -443,12 +443,12 @@ static int run_owner(int gpu, const char* sock, uint64_t bytes, uint32_t rounds,
   submit(g, cmd);
   VK(wait(g, cmd));
 
-  int mfd = memfd_create("drmshare-mp-ctl", MFD_CLOEXEC);
+  int mfd = memfd_create("vramshare-mp-ctl", MFD_CLOEXEC);
   if (mfd < 0 || ftruncate(mfd, 4096) != 0) { fprintf(stderr, "[owner] memfd: %s\n", strerror(errno)); return 2; }
   Ctl* ctl = (Ctl*)mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
   memset((void*)ctl, 0, 4096);
 
-  printf("[owner] waiting for the writer on @drmshare-mp-%s\n", sock);
+  printf("[owner] waiting for the writer on @vramshare-mp-%s\n", sock);
   fflush(stdout);
   int s = accept4(ls, nullptr, nullptr, SOCK_CLOEXEC);
   if (s < 0) { fprintf(stderr, "[owner] accept: %s\n", strerror(errno)); return 2; }
@@ -575,7 +575,7 @@ static int run_writer(int gpu, const char* sock) {
     s = -1;
     usleep(50 * 1000);
   }
-  if (s < 0) { fprintf(stderr, "[writer] cannot reach @drmshare-mp-%s\n", sock); return 2; }
+  if (s < 0) { fprintf(stderr, "[writer] cannot reach @vramshare-mp-%s\n", sock); return 2; }
   Gpu g;
   open_gpu(g, gpu);
   Hello h{};

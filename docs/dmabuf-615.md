@@ -1,8 +1,8 @@
-# DRMShare on driver 615: Turing and newer cards of different generations
+# VRAMShare on driver 615: Turing and newer cards of different generations
 
 <a id="memory-sharing-on-driver-615-an-rtx-2060-and-an-rtx-3060"></a>
-This page sets up DRMShare on Ubuntu's driver 615 with the open kernel modules. That driver runs Turing and newer
-cards; it is also the P2P guide's driver. DRMShare's option in `nvidia-drm` lets Vulkan on one card import the other
+This page sets up VRAMShare on Ubuntu's driver 615 with the open kernel modules. That driver runs Turing and newer
+cards; it is also the P2P guide's driver. VRAMShare's option in `nvidia-drm` lets Vulkan on one card import the other
 card's video memory through a Linux dma-buf, and each card copies straight into the other's memory. The module is
 built from Ubuntu's own copy of the driver source. No patched driver and no patched `libcuda` are involved.
 
@@ -63,13 +63,13 @@ files in. DKMS lists the fixes in `dkms.conf`: `PATCH[n]`, each with the kernels
 built by hand does not get them. On kernel 7.0 these are two:
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-615
 grep -E '^PATCH(_MATCH)?\[' /usr/src/nvidia-615.71.09/dkms.conf
 cp -a /usr/src/nvidia-615.71.09 ~/nv615-src
 cd ~/nv615-src
 for p in buildfix_kernel_7.0-dma_buf_invalidate_mappings.patch buildfix_kernel_7.0-cxl_structs.patch; do patch -p1 < patches/$p; done
-cp ~/drmshare/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
+cp ~/vramshare/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
 make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 modinfo -F parm nvidia-drm.ko | grep peer
 ```
@@ -111,7 +111,7 @@ owns the memory, the second copies into it.
 
 ```bash
 sudo apt install -y libvulkan-dev
-cd ~/drmshare/tools
+cd ~/vramshare/tools
 g++ -O2 -std=c++17 p2p_dmabuf.cpp -o p2p_dmabuf -lvulkan
 ./p2p_dmabuf 0 1 64
 ./p2p_dmabuf 1 0 64
@@ -202,7 +202,7 @@ same speed as host RAM ([results](results/llama-vulkan.md)).
 ## Undo
 
 Reboot: the stock `nvidia-drm` loads again, and the crash settings of D2 are gone. Nothing was installed. With the boot
-install: `sudo drmshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
+install: `sudo vramshare-boot uninstall --yes`, then reboot ([boot-install.md](boot-install.md#back-to-the-stock-nvidia-drm)).
 
 ## Moved from this page
 

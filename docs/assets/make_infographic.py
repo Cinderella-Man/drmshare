@@ -542,7 +542,7 @@ GENERATIONS = {
     ],
     "added": "<b>Here:</b> one opt-in nvidia-drm option (127 lines), and the USB-C step that lets the 2060's window grow. "
              "No NVIDIA binary modified.",
-    "repo": "drmshare",
+    "repo": "vramshare",
     "families_label": "DRIVER 580",
     "families": [
         ("Maxwell", "GTX 750 Ti"),

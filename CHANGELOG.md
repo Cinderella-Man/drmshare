@@ -5,6 +5,13 @@ and these pages. The guides describe the current state only; the dates live here
 
 ## 2026-12-01
 
+- **DRMShare is now VRAMShare** ([the name](docs/how-it-works.md#the-name)): this repository is
+  `Cinderella-Man/vramshare`, the NCCL fork `Cinderella-Man/nccl-vramshare` (branch `2.32.7-vramshare`), llama.cpp's
+  `Cinderella-Man/llama.cpp-vramshare`; GitHub forwards the old addresses. The fork's settings are `NCCL_VRAMSHARE_*`
+  and its log says `via VRAM`; the old `NCCL_DRMSHARE_*` names are still read. The boot install is
+  `scripts/vramshare-boot` (`vramshare=off` on the kernel command line; `drmshare=off` still works), and its install
+  replaces one made by `drmshare-boot`. The published `-drmshare` branches and release tags stay as they were. The
+  `nvidia-drm` option is unchanged: `peer_vidmem_dmabuf`.
 - **vLLM on a Tesla V100 beside a newer card, in one process, with volta-forever's `main`**
   ([nccl.md](docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)): volta-forever fixed on its `main` (since
   `c37caa2`) the bug we reported, [nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27) (v0.1.6

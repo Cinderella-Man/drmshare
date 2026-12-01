@@ -13,7 +13,7 @@ VERSION=$(awk '$1=="NCCL_MAJOR"{a=$3} $1=="NCCL_MINOR"{b=$3} $1=="NCCL_PATCH"{c=
 CUDA=$(nvcc --version | sed -n 's/.*release \([0-9.]*\), V\([0-9.]*\).*/\2/p')   # 12.9.86
 CUDA_MM=$(nvcc --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p')              # 12.9
 ARCH=$(uname -m)
-NAME=nccl-drmshare-$VERSION-$COMMIT-cuda$CUDA_MM-$ARCH
+NAME=nccl-vramshare-$VERSION-$COMMIT-cuda$CUDA_MM-$ARCH
 echo "== $NAME: make -j$JOBS src.build, NVCC_GENCODE=$GENCODE"
 
 # No .git in the archive: the commit goes in by hand (NCCL_DEBUG=INFO prints it)
@@ -40,10 +40,10 @@ needed=$(readelf -d "$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' 
 
 cat > "$P/BUILDINFO" <<EOF
 name:          $NAME
-source:        https://github.com/Cinderella-Man/nccl-drmshare commit $COMMIT_FULL ($BRANCH)
+source:        https://github.com/Cinderella-Man/nccl-vramshare commit $COMMIT_FULL ($BRANCH)
 NCCL:          $VERSION
 built:         $(date -u +%FT%TZ), $((t1 - t0)) s, make -j$JOBS src.build
-build image:   $BASE + libvulkan-dev $(dpkg-query -W -f '${Version}' libvulkan-dev) (Dockerfile in DRMShare tools/nccl-release)
+build image:   $BASE + libvulkan-dev $(dpkg-query -W -f '${Version}' libvulkan-dev) (Dockerfile in VRAMShare tools/nccl-release)
 system:        $(. /etc/os-release; echo "$PRETTY_NAME"), $(ldd --version | head -1)
 nvcc:          $(nvcc --version | tail -2 | tr '\n' ' ')
 host compiler: $(g++ --version | head -1)

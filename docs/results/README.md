@@ -70,16 +70,16 @@ llama.cpp commit built for CUDA 12.4 with NCCL 2.32.6, every transfer through ho
 access between two architectures: 719-720 tokens/s on 2048-token prompts and 33.2 generating with NCCL, 647 / 34.7 with
 its built-in all-reduce, against 412 / 28.9 for the Vulkan backend with memory sharing. The NCCL fork moves the CUDA
 backend's large all-reduces through the shared memory: 932 tokens/s (+29 %), with no change to llama.cpp. llama.cpp's
-own tensor-parallel changes in [llama.cpp-drmshare](https://github.com/Cinderella-Man/llama.cpp-drmshare) help more, with stock NCCL as well (974-984,
+own tensor-parallel changes in [llama.cpp-vramshare](https://github.com/Cinderella-Man/llama.cpp-vramshare) help more, with stock NCCL as well (974-984,
 the P2P guide's [llama.cpp section](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus#more-speed-tensor-parallel-changes-in-a-llamacpp-copy-experimental)),
 and the fork adds 5 % on top of them (1,017-1,028). Perplexity was identical in every comparison. On three RTX 3090s
 the CUDA backend with NCCL was faster than Vulkan too ([D5](copies.md#d5-three-rtx-3090s)); the fork has not
 run there yet.
 
-Every llama.cpp route on the V100 + RTX 3090 in one table (rows 5 and 7 use the NCCL fork, rows 6-8 llama.cpp-drmshare's
+Every llama.cpp route on the V100 + RTX 3090 in one table (rows 5 and 7 use the NCCL fork, rows 6-8 llama.cpp-vramshare's
 changes; row 7 is the fastest on prompts, row 8 on generation):
 
-![Tesla V100 + RTX 3090, Qwen3.8-27B Q8_0, llama.cpp tokens/s, 2048-token prompt / generation: 1 Vulkan through host RAM 347 / 27.9; 2 Vulkan + DRMShare 412 / 28.9; 3 CUDA, llama.cpp's own all-reduce 647 / 34.7; 4 CUDA + NCCL through host RAM 720 / 33.2; 5 CUDA + the NCCL fork (DRMShare transport) 932 / 33.1; 6 CUDA + NCCL + llama.cpp-drmshare's speed-ups, -ts 3/1, 974-984 / 33.8; 7 the same with the NCCL fork 1,017-1,028 / 33.7; 8 the speed-ups at -ts 3/2 925 / 37.3](../assets/llama-routes-v100-3090.png)
+![Tesla V100 + RTX 3090, Qwen3.8-27B Q8_0, llama.cpp tokens/s, 2048-token prompt / generation: 1 Vulkan through host RAM 347 / 27.9; 2 Vulkan + VRAMShare 412 / 28.9; 3 CUDA, llama.cpp's own all-reduce 647 / 34.7; 4 CUDA + NCCL through host RAM 720 / 33.2; 5 CUDA + the NCCL fork (VRAMShare transport) 932 / 33.1; 6 CUDA + NCCL + llama.cpp-vramshare's speed-ups, -ts 3/1, 974-984 / 33.8; 7 the same with the NCCL fork 1,017-1,028 / 33.7; 8 the speed-ups at -ts 3/2 925 / 37.3](../assets/llama-routes-v100-3090.png)
 
 So for llama.cpp, use the CUDA backend built with NCCL, with the fork on pairs CUDA cannot connect; memory sharing also
 speeds up the Vulkan backend and other Vulkan programs ([V6](../volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory)).

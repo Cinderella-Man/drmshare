@@ -1,6 +1,6 @@
 [submodule "tools/llama.cpp"]
 	path = tools/llama.cpp
-	url = https://github.com/Cinderella-Man/llama.cpp-drmshare.git
+	url = https://github.com/Cinderella-Man/llama.cpp-vramshare.git
 	branch = vk-allreduce-shared-vram
 	shallow = true
 	ignore = dirty
@@ -16,9 +16,9 @@
 	branch = 615-peer-vidmem-dmabuf
 	shallow = true
 	ignore = dirty
-[submodule "tools/nccl-drmshare"]
-	path = tools/nccl-drmshare
-	url = https://github.com/Cinderella-Man/nccl-drmshare.git
-	branch = 2.32.7-drmshare
+[submodule "tools/nccl-vramshare"]
+	path = tools/nccl-vramshare
+	url = https://github.com/Cinderella-Man/nccl-vramshare.git
+	branch = 2.32.7-vramshare
 	shallow = true
 	ignore = dirty

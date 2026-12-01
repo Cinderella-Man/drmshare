@@ -19,15 +19,15 @@ td{padding:8px 9px;border-bottom:1px solid #e6e5df;font-size:14px;vertical-align
 <table><colgroup><col style="width:4%"><col style="width:36%"><col style="width:25%"><col style="width:22%"><col style="width:13%"></colgroup>
 <tr><th>#</th><th>Route</th><th>What it needs</th><th class="n">Prompt</th><th class="n">Generation</th></tr>
 <tr><td>1</td><td>Vulkan, through host RAM</td><td class="small">stock llama.cpp</td><td class="n"><span class="bar barv" style="width:17px"></span>347</td><td class="n">27.9</td></tr>
-<tr><td>2</td><td>Vulkan + DRMShare</td><td class="small">DRMShare module + llama.cpp copy</td><td class="n"><span class="bar barv" style="width:20px"></span>412</td><td class="n">28.9</td></tr>
+<tr><td>2</td><td>Vulkan + VRAMShare</td><td class="small">VRAMShare module + llama.cpp copy</td><td class="n"><span class="bar barv" style="width:20px"></span>412</td><td class="n">28.9</td></tr>
 <tr><td>3</td><td>CUDA, llama.cpp's own all-reduce</td><td class="small">stock llama.cpp (CUDA)</td><td class="n"><span class="bar" style="width:32px"></span>647</td><td class="n">34.7</td></tr>
 <tr><td>4</td><td>CUDA + NCCL (through host RAM)</td><td class="small">llama.cpp built with NCCL</td><td class="n"><span class="bar" style="width:36px"></span>720</td><td class="n">33.2</td></tr>
-<tr><td>5</td><td>CUDA + NCCL fork (DRMShare transport)</td><td class="small">+ nccl-drmshare</td><td class="n"><span class="bar" style="width:46px"></span>932</td><td class="n">33.1</td></tr>
-<tr><td>6</td><td>CUDA + NCCL + llama.cpp speed-ups, -ts 3/1</td><td class="small">+ llama.cpp-drmshare</td><td class="n"><span class="bar" style="width:49px"></span>974-984</td><td class="n">33.8</td></tr>
-<tr class="best"><td>7</td><td>the same with the NCCL fork</td><td class="small">nccl-drmshare + llama.cpp-drmshare</td><td class="n"><span class="bar" style="width:51px"></span>1,017-1,028</td><td class="n">33.7</td></tr>
-<tr><td>8</td><td>llama.cpp speed-ups, -ts 3/2 (best for chat)</td><td class="small">+ llama.cpp-drmshare</td><td class="n"><span class="bar" style="width:46px"></span>925</td><td class="n"><b>37.3</b></td></tr>
+<tr><td>5</td><td>CUDA + NCCL fork (VRAMShare transport)</td><td class="small">+ nccl-vramshare</td><td class="n"><span class="bar" style="width:46px"></span>932</td><td class="n">33.1</td></tr>
+<tr><td>6</td><td>CUDA + NCCL + llama.cpp speed-ups, -ts 3/1</td><td class="small">+ llama.cpp-vramshare</td><td class="n"><span class="bar" style="width:49px"></span>974-984</td><td class="n">33.8</td></tr>
+<tr class="best"><td>7</td><td>the same with the NCCL fork</td><td class="small">nccl-vramshare + llama.cpp-vramshare</td><td class="n"><span class="bar" style="width:51px"></span>1,017-1,028</td><td class="n">33.7</td></tr>
+<tr><td>8</td><td>llama.cpp speed-ups, -ts 3/2 (best for chat)</td><td class="small">+ llama.cpp-vramshare</td><td class="n"><span class="bar" style="width:46px"></span>925</td><td class="n"><b>37.3</b></td></tr>
 </table>
 <div class="foot">Tesla V100 in a PCIe 3.0 x4 chipset slot (about 3.3 GB/s each way at most), RTX 3090 in a PCIe 4.0 x16 slot: the x4 link caps every route.
-NVIDIA's closed driver 580; CUDA cannot pair these two cards (no P2P), so routes 1, 3, 4, 6 and 8 go through host RAM and 2, 5, 7 card to card through DRMShare.
-Perplexity identical in every NCCL comparison. Code: github.com/Cinderella-Man/drmshare, nccl-drmshare, llama.cpp-drmshare.</div>
+NVIDIA's closed driver 580; CUDA cannot pair these two cards (no P2P), so routes 1, 3, 4, 6 and 8 go through host RAM and 2, 5, 7 card to card through VRAMShare.
+Perplexity identical in every NCCL comparison. Code: github.com/Cinderella-Man/vramshare, nccl-vramshare, llama.cpp-vramshare.</div>
 </div></body></html>

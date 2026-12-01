@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PyTorch checks for NCCL with one process per GPU (torchrun), for the nccl-drmshare fork's multi-process work.
+"""PyTorch checks for NCCL with one process per GPU (torchrun), for the nccl-vramshare fork's multi-process work.
 
   torchrun --nproc_per_node=N ddp_bench.py allreduce [--dtype f32|bf16] [--min 8] [--max 268435456] [--group]
       dist.all_reduce over a size sweep, timed with CUDA events, every element of the last result of each size checked
@@ -139,7 +139,7 @@ def main():
         print(f'# torch {torch.__version__}, NCCL {".".join(map(str, v)) if isinstance(v, tuple) else v} as compiled; '
               f'{world} processes on GPUs {gpus[:world]}; {args.mode}{" (new_group)" if args.group else ""}; '
               f'LD_PRELOAD={os.environ.get("LD_PRELOAD", "")}; '
-              f'{" ".join(k + "=" + v for k, v in sorted(os.environ.items()) if k.startswith("NCCL_DRMSHARE") or k in ("NCCL_PROTO", "NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE"))}',
+              f'{" ".join(k + "=" + v for k, v in sorted(os.environ.items()) if k.startswith(("NCCL_VRAMSHARE", "NCCL_DRMSHARE")) or k in ("NCCL_PROTO", "NCCL_P2P_DISABLE", "NCCL_SHM_DISABLE"))}',
               flush=True)
     bad = allreduce(args, rank, world, device) if args.mode == 'allreduce' else train(args, rank, world, device)
     dist.barrier()

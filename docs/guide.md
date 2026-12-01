@@ -1,7 +1,7 @@
-# Set up DRMShare, step by step
+# Set up VRAMShare, step by step
 
 From the BIOS to llama.cpp, PyTorch or vLLM running across your cards, on Ubuntu 26.04. This one page covers every
-card DRMShare runs on, from Maxwell to Ampere: where a step differs by card, it says so. Each step links to a page with
+card VRAMShare runs on, from Maxwell to Ampere: where a step differs by card, it says so. Each step links to a page with
 every detail, for when your machine differs.
 
 You need:
@@ -13,11 +13,11 @@ You need:
 ## 1. Check your machine
 
 ```bash
-git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
+git clone https://github.com/Cinderella-Man/vramshare.git ~/vramshare
 ```
 
 ```bash
-python3 ~/drmshare/tools/which-setup.py
+python3 ~/vramshare/tools/which-setup.py
 ```
 
 It looks at each card and slot and names the setup for each pair of cards. It changes nothing.
@@ -27,7 +27,7 @@ It looks at each card and slot and names the setup for each pair of cards. It ch
   CUDA program, with no fork. Once P2P works, and every card sits on CPU lanes, set `NCCL_P2P_READ_ENABLE=1` for your
   programs: each card then reads from the other instead of writing, about 6 % faster on two RTX 3090s. Leave it off
   when a card sits behind the chipset: there it was 43 % slower.
-- **It names DRMShare** (a Tesla V100 with an RTX 3090, say): go on here. It marks each step below as done or to
+- **It names VRAMShare** (a Tesla V100 with an RTX 3090, say): go on here. It marks each step below as done or to
   do; run it again after each one.
 
 ## 2. Set the BIOS
@@ -109,14 +109,15 @@ dpkg -l | awk '/^ii/ && $2 ~ /615/ {print $2}' | xargs sudo apt-mark hold
 
 Check: `cat /proc/driver/nvidia/version` shows `615.71.09`, and `/usr/src/nvidia-615.71.09` exists.
 
-## 6. Build DRMShare's nvidia-drm
+<a id="6-build-drmshares-nvidia-drm"></a>
+## 6. Build VRAMShare's nvidia-drm
 
-This copies the driver's own source and puts DRMShare's three changed files into it. Only `nvidia-drm.ko` is used.
+This copies the driver's own source and puts VRAMShare's three changed files into it. Only `nvidia-drm.ko` is used.
 
 Driver 580:
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-580
 cp -a /usr/src/nvidia-580.178.04 ~/nv580-src
 cp tools/open-gpu-kernel-modules-580/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} ~/nv580-src/nvidia-drm/
@@ -127,13 +128,13 @@ modinfo -F parm ~/nv580-src/nvidia-drm.ko | grep peer
 Driver 615 (the two patches are Ubuntu's own build fixes for kernel 7.0):
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-615
 grep -E '^PATCH(_MATCH)?\[' /usr/src/nvidia-615.71.09/dkms.conf
 cp -a /usr/src/nvidia-615.71.09 ~/nv615-src
 cd ~/nv615-src
 for p in buildfix_kernel_7.0-dma_buf_invalidate_mappings.patch buildfix_kernel_7.0-cxl_structs.patch; do patch -p1 < patches/$p; done
-cp ~/drmshare/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
+cp ~/vramshare/tools/open-gpu-kernel-modules-615/kernel-open/nvidia-drm/{nvidia-drm-gem.c,nvidia-drm-gem-nvkms-memory.c,nvidia-drm-gem-nvkms-memory.h} nvidia-drm/
 make -j"$(nproc)" SYSSRC=/lib/modules/$(uname -r)/build modules
 modinfo -F parm nvidia-drm.ko | grep peer
 ```
@@ -162,7 +163,7 @@ The test shares one card's memory with the other, copies both ways and checks ev
 
 ```bash
 sudo apt install -y libvulkan-dev
-cd ~/drmshare/tools
+cd ~/vramshare/tools
 g++ -O2 -std=c++17 p2p_dmabuf.cpp -o p2p_dmabuf -lvulkan
 ./p2p_dmabuf 0 1 64
 ./p2p_dmabuf 1 0 64
@@ -178,12 +179,12 @@ Expected: each run ends with `ALL OK`, and its `dma-buf in the kernel` line says
 
 ## 9. Run your program
 
-CUDA programs reach DRMShare through an NCCL fork: a drop-in `libnccl.so.2` with one more transport. Programs need no
+CUDA programs reach VRAMShare through an NCCL fork: a drop-in `libnccl.so.2` with one more transport. Programs need no
 change. Get it once:
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-drmshare/releases/download/v2.32.7-drmshare.2
-A=nccl-drmshare-2.32.7-44bb010-cuda12.9-x86_64       # or nccl-drmshare-2.32.7-44bb010-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-drmshare.2
+A=nccl-vramshare-2.32.7-44bb010-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-44bb010-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
@@ -209,7 +210,7 @@ Building it needs a CUDA toolkit. With a Tesla V100, a Pascal or a Maxwell card 
 `nvidia-cuda-toolkit` package (12.4) works.
 
 ```bash
-cd ~/drmshare
+cd ~/vramshare
 git submodule update --init --depth 1 tools/llama.cpp
 cmake -S tools/llama.cpp -B tools/llama.cpp/build-cuda -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DGGML_CUDA_NCCL=ON \
   -DNCCL_ROOT=$NCCL_DIR -DCMAKE_CUDA_ARCHITECTURES="70;86"
@@ -221,20 +222,24 @@ Put your cards' compute capabilities in `CMAKE_CUDA_ARCHITECTURES`: 50 for a GTX
 
 ```bash
 export LD_LIBRARY_PATH=$NCCL_DIR/lib
-export NCCL_DRMSHARE_TRANSPORT=1
-export NCCL_DRMSHARE_SPLIT_BYTES=4194304    # 2097152 with NCCL_DRMSHARE_ORDER=release
+export NCCL_VRAMSHARE_TRANSPORT=1
+export NCCL_VRAMSHARE_SPLIT_BYTES=4194304    # 2097152 with NCCL_VRAMSHARE_ORDER=release
+export NCCL_VRAMSHARE_DIRECT=1               # drivers 580 (closed) and 615; leave it out on others for now
 tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2048 -n 128
 ```
 
-Check that it is used: with `NCCL_DEBUG=INFO` the log has `DRMShare:` lines and connections `via DRM`.
+`NCCL_VRAMSHARE_DIRECT=1` sends the small calls card to card too, by NCCL's own kernels instead of host memory:
+token generation as fast as with CUDA P2P ([direct mode](nccl.md#direct-mode-small-calls-card-to-card-too)).
+
+Check that it is used: with `NCCL_DEBUG=INFO` the log has `VRAMShare:` lines and connections `via VRAM`.
 
 ```bash
-NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2048 -n 16 -r 1 2>&1 | grep -E 'DRMShare|via'
+NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2048 -n 16 -r 1 2>&1 | grep -E 'VRAMShare|via'
 ```
 
 On cards with different amounts of memory, split by memory with `-ts`: without it, `-sm tensor` gives every card an
 equal share and the smaller card runs out first. The faster settings, a server command and what each line of the log
-means: [nccl.md](nccl.md#faster-llamacpp-drmshares-tensor-parallel-changes).
+means: [nccl.md](nccl.md#faster-llamacpp-vramshares-tensor-parallel-changes).
 
 ### PyTorch and vLLM
 
@@ -243,11 +248,11 @@ They bring their own NCCL. Point them at the fork:
 ```bash
 export LD_PRELOAD=$NCCL_DIR/lib/libnccl.so.2
 export VLLM_NCCL_SO_PATH=$LD_PRELOAD          # vLLM only: its own NCCL wrapper
-export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
+export NCCL_VRAMSHARE_TRANSPORT=1 NCCL_VRAMSHARE_SPLIT_BYTES=4194304 NCCL_VRAMSHARE_DIRECT=1
 torchrun --nproc_per_node=2 train.py
 ```
 
-Check that it is used: `NCCL_DEBUG=INFO` prints `NCCL version 2.32.7`, not the wheel's, and `via DRM` lines.
+Check that it is used: `NCCL_DEBUG=INFO` prints `NCCL version 2.32.7`, not the wheel's, and `via VRAM` lines.
 
 - **With a Tesla V100**, also set `CUDA_DEVICE_MAX_CONNECTIONS=1`. Without it the fork's copies on a V100 slow down.
 - **vLLM on a Tesla V100** runs through volta-forever ([how](nccl.md#vllm-on-a-tesla-v100-through-volta-forever)).
@@ -261,22 +266,22 @@ Everything else these programs need, containers included:
 
 ### Vulkan programs
 
-They use DRMShare directly, with no fork. llama.cpp's Vulkan backend has a shared-memory all-reduce in the copy pinned
+They use VRAMShare directly, with no fork. llama.cpp's Vulkan backend has a shared-memory all-reduce in the copy pinned
 here: [volta-dmabuf.md V6](volta-dmabuf.md#v6-llamacpp-tensor-parallel-with-an-all-reduce-through-shared-video-memory).
 
 ## 10. Load it at every boot
 
-Until now the module is gone after a reboot. `scripts/drmshare-boot` installs it for every boot, next to the stock
+Until now the module is gone after a reboot. `scripts/vramshare-boot` installs it for every boot, next to the stock
 module, and rebuilds it after kernel and driver updates. It builds and checks first, and lists every file it would
 write:
 
 ```bash
-cd ~/drmshare   # this repository
-sudo scripts/drmshare-boot install --dry-run
+cd ~/vramshare   # this repository
+sudo scripts/vramshare-boot install --dry-run
 ```
 
 ```bash
-sudo scripts/drmshare-boot install --yes
+sudo scripts/vramshare-boot install --yes
 ```
 
 ```bash
@@ -284,12 +289,12 @@ sudo reboot
 ```
 
 Check after the reboot, with the desktop running: `cat /sys/module/nvidia_drm/parameters/peer_vidmem_dmabuf` prints
-`Y`, and `sudo drmshare-boot check` ends with `BOOT INSTALL OK`. With the P2P guide's patched driver on the same
+`Y`, and `sudo vramshare-boot check` ends with `BOOT INSTALL OK`. With the P2P guide's patched driver on the same
 machine, use its boot install instead: [boot-install.md](boot-install.md#with-the-p2p-guides-patched-driver-one-build-one-install).
 
-To go back to the stock module: `sudo drmshare-boot uninstall --yes`, then reboot.
+To go back to the stock module: `sudo vramshare-boot uninstall --yes`, then reboot.
 
 ## When something goes wrong
 
 [troubleshooting.md](troubleshooting.md) lists every problem seen so far, by symptom. Reports go to
-[this repository's issues](https://github.com/Cinderella-Man/drmshare/issues).
+[this repository's issues](https://github.com/Cinderella-Man/vramshare/issues).

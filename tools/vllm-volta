@@ -20,7 +20,7 @@
 #   - every process loads the same NCCL (--nccl): LD_PRELOAD and VLLM_NCCL_SO_PATH, and in the volta-forever
 #     processes VF_AUDIT_MAP=libnccl.so.2=<it> (without it, volta-forever gives them its own CUDA 12 NCCL, and the
 #     ranks would run different NCCLs);
-#   - CUDA_DEVICE_MAX_CONNECTIONS=1 when a Volta card is among them and it is not set (a V100 needs it with DRMShare's
+#   - CUDA_DEVICE_MAX_CONNECTIONS=1 when a Volta card is among them and it is not set (a V100 needs it with VRAMShare's
 #     NCCL fork, and stock NCCL loses nothing with it);
 #   - serve: `vllm serve` once per GPU in vLLM's multi-node mode, a "node" per GPU (--nnodes N --node-rank i, the
 #     ranks after the first --headless); rank 0 runs the API server;
@@ -35,7 +35,7 @@
 #   --gpus LIST   the GPUs, in rank order (nvidia-smi's numbers: PCI bus order), e.g. 1,2. Default: every GPU of
 #                 compute capability 7.0 or later, the newer cards first (rank 0 then runs natively)
 #   --nccl PATH   the libnccl.so.2 every process loads, or a directory with it (itself or its lib/): stock NCCL or
-#                 DRMShare's fork, built with CUDA 12 for every card (sm_70 for a V100: CUDA 13 compiles none).
+#                 VRAMShare's fork, built with CUDA 12 for every card (sm_70 for a V100: CUDA 13 compiles none).
 #                 Default: $VLLM_VOLTA_NCCL. Needed with a Volta card: the CUDA 13 NCCL that PyTorch brings has no
 #                 V100 code
 #   --vf PATH     volta-forever's launcher. Default: $VF, else `vf` on the PATH
@@ -45,13 +45,13 @@
 #   --dry-run     print each process's environment and command, start nothing
 #   -h, --help    this text
 #
-# The rest of the environment goes to every process as it is: NCCL_* and NCCL_DRMSHARE_* settings, HF_HOME, VLLM_*.
+# The rest of the environment goes to every process as it is: NCCL_* and NCCL_VRAMSHARE_* settings, HF_HOME, VLLM_*.
 #
 # Examples (an RTX 3090 as GPU 1, a Tesla V100 as GPU 2, NCCL built in ~/nccl/build, volta-forever's vf on the PATH):
 #   vllm-volta --gpus 1,2 --nccl ~/nccl/build serve Qwen/Qwen2.5-1.5B-Instruct --dtype float16 \
 #     --attention-backend TRITON_ATTN
 #   vllm-volta --gpus 1,2 --nccl ~/nccl/build run python offline.py
-# With DRMShare's NCCL fork, its settings first: export NCCL_DRMSHARE_TRANSPORT=1 NCCL_DRMSHARE_SPLIT_BYTES=4194304
+# With VRAMShare's NCCL fork, its settings first: export NCCL_VRAMSHARE_TRANSPORT=1 NCCL_VRAMSHARE_SPLIT_BYTES=4194304
 #
 # Needs bash 5.1 or later, nvidia-smi, python3 (for a free port).
 set -euo pipefail
@@ -134,7 +134,7 @@ if [ -n "$nccl" ]; then
     nccl=$(cd "$(dirname "$nccl")" && pwd)/$(basename "$nccl")
     case $nccl in *:*|*' '*) die "--nccl: the path $nccl has a ':' or a space, which LD_PRELOAD and VF_AUDIT_MAP cannot carry" ;; esac
 elif [ $any_volta = 1 ]; then
-    die "a Volta card is among the GPUs: give the NCCL for every process (--nccl <libnccl.so.2 or its build directory>, or VLLM_VOLTA_NCCL), built with code for every card (sm_70 for the V100): stock NCCL or DRMShare's fork. PyTorch's own CUDA 13 NCCL has no V100 code, and volta-forever would give the V100's process its CUDA 12 NCCL instead, another version than the other ranks'"
+    die "a Volta card is among the GPUs: give the NCCL for every process (--nccl <libnccl.so.2 or its build directory>, or VLLM_VOLTA_NCCL), built with code for every card (sm_70 for the V100): stock NCCL or VRAMShare's fork. PyTorch's own CUDA 13 NCCL has no V100 code, and volta-forever would give the V100's process its CUDA 12 NCCL instead, another version than the other ranks'"
 fi
 
 if [ -z "$port" ]; then

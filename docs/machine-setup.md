@@ -9,10 +9,10 @@ the same as the P2P guide's procedure steps 1, 4, 4b and 16a. Then go on with yo
 The whole path, from the BIOS to your program running, is on one page: [guide.md](guide.md). This page has every
 detail of the machine setup.
 
-The commands on these pages run from this repository, cloned to `~/drmshare`:
+The commands on these pages run from this repository, cloned to `~/vramshare`:
 
 ```bash
-git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
+git clone https://github.com/Cinderella-Man/vramshare.git ~/vramshare
 ```
 
 ## Check the machine with which-setup.py
@@ -21,22 +21,22 @@ git clone https://github.com/Cinderella-Man/drmshare.git ~/drmshare
 now and after each step:
 
 ```bash
-python3 ~/drmshare/tools/which-setup.py
+python3 ~/vramshare/tools/which-setup.py
 ```
 
 Without a clone, the same script runs on its own; Python 3 is all it needs:
 
 ```bash
-curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
+curl -sO https://raw.githubusercontent.com/Cinderella-Man/vramshare/main/tools/which-setup.py && python3 which-setup.py
 ```
 
 - **What it reads:** each card's generation and where it sits (CPU lanes, the chipset, a switch), BAR1, the IOMMU,
-  the driver, whether CUDA offers P2P between each pair now, and whether DRMShare's option is loaded, by hand or at
+  the driver, whether CUDA offers P2P between each pair now, and whether VRAMShare's option is loaded, by hand or at
   every boot.
 - **What it checks against your cards:** cards the driver does not run (a Tesla V100 under the open modules), the
   driver branch (the closed 580 for Volta, Pascal and Maxwell), every CUDA toolkit installed (CUDA 13 cannot build for
   those cards) and PyTorch. Give it `--python <venv>/bin/python` to check that PyTorch has kernels for every card.
-- **What it prints:** the setup for each pair: CUDA P2P where it is possible, DRMShare and its NCCL fork where it is
+- **What it prints:** the setup for each pair: CUDA P2P where it is possible, VRAMShare and its NCCL fork where it is
   not, system RAM between two cards behind one chipset. Then each step, on this page and the next ones, marked done or
   to do. For what is left it prints Ubuntu's commands, to run yourself: for example the closed driver 580 for a Tesla
   V100, a CUDA 12 toolkit, or PyTorch's CUDA 12.6 build.
@@ -61,7 +61,7 @@ The names differ between board makers; the test rig's MSI names are given where 
   way (an outside report with the P2P driver: two RTX 3090s booted in legacy mode on an X99 board with no Resizable BAR
   setting, both enlarged from 256 MB to 32 GB).
 - **IOMMU / AMD-Vi (or VT-d): on or auto.** Step 2 puts it in passthrough mode.
-- **Secure Boot: off.** DRMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
+- **Secure Boot: off.** VRAMShare's `nvidia-drm` is built on your machine and loaded with `insmod`; with Secure Boot on
   the kernel refuses an unsigned module (or sign it with a key the machine trusts, a MOK).
 - **A bifurcation splitter** (several cards in one x16 slot, as in [three-generations.md](results/three-generations.md)): set
   that slot's lane split first (MSI: *PCI_E1 Lanes Configuration*, for example x4x4x4x4) and its speed (MSI: *PCI_E1
@@ -69,8 +69,8 @@ The names differ between board makers; the test rig's MSI names are given where 
 
 ## 2. IOMMU in passthrough mode
 
-Every DRMShare test ran with the IOMMU in passthrough mode. With it translating, CUDA P2P lost copies without any error
-on the same machines; DRMShare was not tested so. Add `iommu=pt` to the kernel command line (Intel:
+Every VRAMShare test ran with the IOMMU in passthrough mode. With it translating, CUDA P2P lost copies without any error
+on the same machines; VRAMShare was not tested so. Add `iommu=pt` to the kernel command line (Intel:
 `intel_iommu=on iommu=pt`):
 
 AMD:
@@ -160,7 +160,7 @@ sudo geforce-bar1-resize driver-option --write
 
 The resize has to run before the NVIDIA driver loads. If the initramfs carries the driver (a fresh Ubuntu 26.04 install
 builds it with dracut, which adds it), the driver loads first and the resize logs `already bound to nvidia, skip`.
-DRMShare's boot install needs the same, for the same reason ([boot-install.md](boot-install.md)).
+VRAMShare's boot install needs the same, for the same reason ([boot-install.md](boot-install.md)).
 Check:
 
 ```bash
@@ -179,7 +179,7 @@ the resize (`No space left on device`). [`scripts/gpu-usbc-off`](../scripts/gpu-
 functions before the resize (their USB-C port then does not work until the next boot without it):
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 sudo install -m 0755 scripts/gpu-usbc-off /usr/local/sbin/gpu-usbc-off
 sudo mkdir -p /etc/systemd/system/geforce-bar1-resize.service.d
 printf '[Service]\nExecStartPre=/usr/local/sbin/gpu-usbc-off\n' | sudo tee /etc/systemd/system/geforce-bar1-resize.service.d/10-gpu-usbc-off.conf

@@ -1,5 +1,5 @@
 #!/bin/sh
-# DRMShare (scripts/drmshare-boot): a kernel was removed. Installed as /etc/kernel/postrm.d/drmshare. Drops that
-# kernel's line in /etc/depmod.d/zz-drmshare.conf and DRMShare's directory, which dpkg would leave behind.
-[ -x /usr/local/sbin/drmshare-boot ] && /usr/local/sbin/drmshare-boot forget --kernel "$1"
+# VRAMShare (scripts/vramshare-boot): a kernel was removed. Installed as /etc/kernel/postrm.d/vramshare. Drops that
+# kernel's line in /etc/depmod.d/zz-vramshare.conf and VRAMShare's directory, which dpkg would leave behind.
+[ -x /usr/local/sbin/vramshare-boot ] && /usr/local/sbin/vramshare-boot forget --kernel "$1"
 exit 0

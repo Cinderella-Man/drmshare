@@ -1,10 +1,11 @@
-# DRMShare: share video memory between NVIDIA GPUs of different generations
+# VRAMShare: share video memory between NVIDIA GPUs of different generations
 
-DRMShare lets one NVIDIA GPU copy straight into another GPU's memory over PCIe. CUDA refuses that between cards of
-different generations, so their data goes through host RAM. DRMShare was tested and works between cards of five
+VRAMShare lets one NVIDIA GPU copy straight into another GPU's memory over PCIe. CUDA refuses that between cards of
+different generations, so their data goes through host RAM. VRAMShare was tested and works between cards of five
 generations in one machine: Maxwell, Pascal, Volta, Turing and Ampere.
 
 It is memory sharing, not CUDA P2P: CUDA itself still sees no peer access ([how it works](docs/how-it-works.md)).
+Formerly DRMShare: [the name](docs/how-it-works.md#the-name).
 
 ## Which setup for your cards
 
@@ -12,7 +13,7 @@ It is memory sharing, not CUDA P2P: CUDA itself still sees no peer access ([how 
 and lists the steps left. It changes nothing:
 
 ```bash
-curl -sO https://raw.githubusercontent.com/Cinderella-Man/drmshare/main/tools/which-setup.py && python3 which-setup.py
+curl -sO https://raw.githubusercontent.com/Cinderella-Man/vramshare/main/tools/which-setup.py && python3 which-setup.py
 ```
 
 The same questions as a picture, with each setup's results at the bottom. The first YES names the fastest setup.
@@ -23,7 +24,7 @@ The same questions as a picture, with each setup's results at the bottom. The fi
 ## Set it up
 
 [docs/guide.md](docs/guide.md) takes you from the BIOS to llama.cpp, PyTorch or vLLM running across your cards, on one
-page. It covers every card DRMShare runs on: where a step differs by card, it says so.
+page. It covers every card VRAMShare runs on: where a step differs by card, it says so.
 
 If the script or the picture names CUDA P2P for your cards (two RTX 3090s, say), follow
 [the P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus) instead.
@@ -57,7 +58,7 @@ Rounded figures. The exact numbers, with each machine and driver, are in [docs/r
 - **Two known problems** ([troubleshooting](docs/troubleshooting.md)). A Tesla V100 in a chipset slot can freeze when
   another card reads its memory while a program starts or stops on it. Two cards behind the same AMD chipset cannot
   share at all, and nothing says so; the NCCL fork checks every pair and sends such a pair through host RAM.
-- The changed module loads by hand until the next reboot, or at every boot through `scripts/drmshare-boot`.
+- The changed module loads by hand until the next reboot, or at every boot through `scripts/vramshare-boot`.
 - <a id="which-page-is-yours"></a><a id="every-pair-so-far"></a>Every pair tested so far, and the ones not tested
   yet: [docs/compatibility.md](docs/compatibility.md).
 
@@ -73,7 +74,7 @@ Rounded figures. The exact numbers, with each machine and driver, are in [docs/r
 
 ## How it works, in short
 
-DRMShare is one opt-in option in `nvidia-drm`, the part of NVIDIA's Linux driver that ships as source. With it, Vulkan
+VRAMShare is one opt-in option in `nvidia-drm`, the part of NVIDIA's Linux driver that ships as source. With it, Vulkan
 on one card can import the other card's video memory as a dma-buf. The change adds 110 to 144 lines to three files. It
 runs on NVIDIA's own drivers 580, 595 and 615, with no patched driver and no patched `libcuda`.
 
@@ -83,8 +84,8 @@ runs on NVIDIA's own drivers 580, 595 and 615, with no patched driver and no pat
 
 ## Problems and reports
 
-DRMShare, the NCCL fork (it has no tracker of its own) and llama.cpp-drmshare:
-[this repository's issues](https://github.com/Cinderella-Man/drmshare/issues). CUDA P2P, the patched driver and the
+VRAMShare, the NCCL fork (it has no tracker of its own) and llama.cpp-vramshare:
+[this repository's issues](https://github.com/Cinderella-Man/vramshare/issues). CUDA P2P, the patched driver and the
 patched `libcuda`: [the P2P guide's issues](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues).
 
 ## Credits

@@ -1,6 +1,6 @@
-# DRMShare on each NVIDIA driver version
+# VRAMShare on each NVIDIA driver version
 
-Which version of DRMShare's `nvidia-drm` change each NVIDIA driver branch takes, and how to build it for a version
+Which version of VRAMShare's `nvidia-drm` change each NVIDIA driver branch takes, and how to build it for a version
 that [volta-dmabuf.md](volta-dmabuf.md) (580) and [dmabuf-615.md](dmabuf-615.md) (615) do not cover. The idea is the
 same everywhere: one opt-in option in `nvidia-drm` lets Vulkan on one card import another card's video memory through a
 dma-buf. It is not CUDA P2P ([how it works](how-it-works.md#what-this-is-and-what-it-is-not)). The results on each
@@ -28,7 +28,7 @@ Older branch names on 26.04 (575, 570, 560, 550, 535) are transitional packages 
 For any other version, apply the change as a diff to that driver's own source:
 
 ```bash
-cd ~/drmshare   # this repository
+cd ~/vramshare   # this repository
 git submodule update --init --depth 1 tools/open-gpu-kernel-modules-615
 git -C tools/open-gpu-kernel-modules-615 fetch -q --deepen=1   # its parent commit: NVIDIA's own 615.71.09
 git -C tools/open-gpu-kernel-modules-615 diff HEAD~1 HEAD -- kernel-open/nvidia-drm > ~/peer-vidmem.diff
@@ -51,7 +51,7 @@ modinfo -F parm nvidia-drm.ko | grep peer
 - On 595, static BAR1 needs a different key: the per-card form misses one card
   ([troubleshooting](troubleshooting.md#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space)).
 
-To load it at every boot instead, [`scripts/drmshare-boot`](../scripts/drmshare-boot) does the same steps for the
+To load it at every boot instead, [`scripts/vramshare-boot`](../scripts/vramshare-boot) does the same steps for the
 installed driver: the 580 version below 595, the 615 version from 595 on, and the distribution fixes for each kernel.
 It keeps the module in step with kernel and driver updates ([boot-install.md](boot-install.md)).
 
