@@ -1,7 +1,7 @@
 # Changelog
 
-What changed when, newest first: DRMShare's `nvidia-drm` change, the NCCL fork, llama.cpp-drmshare, the boot install
-and these pages. The guides describe the current state only; the dates live here.
+What changed when, newest first: VRAMShare's `nvidia-drm` change (DRMShare before 2026-12-01), the NCCL fork,
+llama.cpp-vramshare, the boot install and these pages. The guides describe the current state only; the dates live here.
 
 ## 2026-12-01
 
@@ -12,6 +12,14 @@ and these pages. The guides describe the current state only; the dates live here
   `scripts/vramshare-boot` (`vramshare=off` on the kernel command line; `drmshare=off` still works), and its install
   replaces one made by `drmshare-boot`. The published `-drmshare` branches and release tags stay as they were. The
   `nvidia-drm` option is unchanged: `peer_vidmem_dmabuf`.
+- **NCCL fork v2.32.7-vramshare.1** (`8007f23`, branch `2.32.7-vramshare`): **direct mode**
+  ([nccl.md](docs/nccl.md#direct-mode-small-calls-card-to-card-too)). With `NCCL_VRAMSHARE_DIRECT=1` NCCL's own kernels
+  write straight into the other card's memory, through VRAMShare's import handed to CUDA, so small calls go card to card
+  too instead of through host memory. Together with `NCCL_VRAMSHARE_SPLIT_BYTES` (small calls direct, large ones by
+  copy engine) it was the fastest route at every size on both test machines: on two RTX 3090s vLLM's prompts 7 %
+  faster than with CUDA P2P and token generation as fast; on a V100 + RTX 3090 small calls 18-25 % faster than through
+  host memory ([results](docs/results/nccl.md#direct-mode-and-the-combined-mode)). Off by default; tested on drivers
+  580 (closed) and 615. The same release carries the rename above.
 - **vLLM on a Tesla V100 beside a newer card, in one process, with volta-forever's `main`**
   ([nccl.md](docs/nccl.md#vllm-on-a-tesla-v100-through-volta-forever)): volta-forever fixed on its `main` (since
   `c37caa2`) the bug we reported, [nbald/volta-forever#27](https://github.com/nbald/volta-forever/issues/27) (v0.1.6
