@@ -5,8 +5,9 @@ Tesla V100 with an RTX 3090, say). Built from [Cinderella-Man/nccl-vramshare](ht
 commit `@COMMIT_FULL@`. Without the `NCCL_VRAMSHARE_` settings it is NCCL @VERSION@ with changes that also help over
 CUDA P2P and through system RAM: small all-reduces between two or three cards in fewer messages, on a kernel of their
 own and over more channels; small calls through system RAM without a wait across PCIe at their start; less CPU work
-per call; and a card's PCIe link read at its full speed even when the card was idle at the start. Each has a setting
-to turn it off. The guide, with results and every setting:
+per call; and a card's PCIe link read at its full speed even when the card was idle at the start. Between RTX 30 cards
+over CUDA P2P on one machine it also picks its own settings (LL128, reads, channels, threads) and runs two-card
+all-reduces of 12 KiB to 1 MiB on a one-shot kernel of its own. Each has a setting to turn it off. The guide, with results and every setting:
 [VRAMShare's docs/nccl.md](https://github.com/Cinderella-Man/vramshare/blob/main/docs/nccl.md).
 EXPERIMENTAL, as the guide says.
 

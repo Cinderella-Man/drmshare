@@ -77,8 +77,8 @@ so one download serves llama.cpp, PyTorch and vLLM. Which one:
 - Both run on x86_64 Linux with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12 and newer.
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.2
-A=nccl-vramshare-2.32.7-6092ec1-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-6092ec1-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.3
+A=nccl-vramshare-2.32.7-00dfcb4-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-00dfcb4-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
@@ -91,15 +91,15 @@ What each archive holds:
 
 | Archive | GPU code for | Driver |
 |---|---|---|
-| `nccl-vramshare-2.32.7-6092ec1-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: GTX 750 Ti and GTX 9xx (sm_50), Pascal (sm_60 and sm_61), Tesla V100 (sm_70), Turing (sm_75), Ampere (sm_80 and sm_86), Ada (sm_89). Newer cards (Hopper, Blackwell) run its PTX, portable code that is compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
-| `nccl-vramshare-2.32.7-6092ec1-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+| `nccl-vramshare-2.32.7-00dfcb4-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: GTX 750 Ti and GTX 9xx (sm_50), Pascal (sm_60 and sm_61), Tesla V100 (sm_70), Turing (sm_75), Ampere (sm_80 and sm_86), Ada (sm_89). Newer cards (Hopper, Blackwell) run its PTX, portable code that is compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-vramshare-2.32.7-00dfcb4-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
 
 The archive's README lists the cards and drivers again. Its BUILDINFO says how it was built: in NVIDIA's CUDA image on
 Ubuntu 22.04, by [tools/nccl-release/build.sh](../tools/nccl-release/build.sh), which rebuilds it.
 
 The archives are built from the fork's commit that is pinned here as `tools/nccl-vramshare`:
 [Cinderella-Man/nccl-vramshare](https://github.com/Cinderella-Man/nccl-vramshare), branch `2.32.7-vramshare`. That is
-NVIDIA's `v2.32.7-1` tag plus thirty-one commits. What each one added is in the [changelog](../CHANGELOG.md).
+NVIDIA's `v2.32.7-1` tag plus forty commits. What each one added is in the [changelog](../CHANGELOG.md).
 
 **Or build it**, for your cards only:
 
@@ -479,8 +479,11 @@ RAM. With a card behind a chipset in the job, every pair writes.
 This section is for a machine where CUDA already offers peer access between all your cards. That comes from the P2P
 guide's [patched driver](glossary.md#stock-driver-patched-driver), or its
 [patched copy of `libcuda`](glossary.md#the-shim-the-patched-copy-of-libcuda) for two generations. NCCL's own P2P
-transport takes the cards there. There are two ways to run on such a machine:
+transport takes the cards there. There are three ways to run on such a machine:
 
+- **With RTX 30 cards only, the fork as it comes is the fastest.** With VRAMShare's transport off it runs over CUDA
+  P2P, reads where that is faster, and adds two cards' mid-sized sums with a kernel of its own
+  ([faster over CUDA P2P](#faster-over-cuda-p2p-rtx-30-cards-on-one-machine)). Nothing to set.
 - **Stock NCCL is the simple route.** On two cards on AMD CPU lanes, give it `NCCL_P2P_READ_ENABLE=1`: that was about
   6 % faster on prompts and in training. Leave it off with a card behind a chipset: there it made large all-reduces
   43 % slower, and it applies to every pair.
@@ -493,11 +496,11 @@ With VRAMShare's option in the patched driver, the fork uses both routes. NCCL's
 own stores beat a copy engine's start, so answers come out at P2P's speed. VRAMShare in read mode takes the large lane,
 where the fork chose read mode.
 
-The fork changes nothing on such a machine unless VRAMShare's option is in the patched driver's `nvidia-drm` too. An
-outside report with P2P on, an RTX 3060 + RTX 2070
-([P2P guide #6](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/6)), got
-`via P2P/direct pointer` from the fork, as stock NCCL gives. Without `NCCL_VRAMSHARE_TRANSPORT=1` the fork is stock NCCL
-anyway.
+The fork uses VRAMShare on such a machine only if VRAMShare's option is in the patched driver's
+`nvidia-drm` too. An outside report with P2P on, an RTX 3060 + RTX 2070 ([P2P guide
+#6](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/issues/6)), got `via P2P/direct pointer` from the
+fork, as stock NCCL gives. Without `NCCL_VRAMSHARE_TRANSPORT=1` the fork takes NCCL's routes, with the [small-call
+changes](#faster-on-every-route-small-calls-and-cards-that-were-idle-at-the-start).
 
 With `NCCL_VRAMSHARE_OVER_P2P=auto`, the default:
 
@@ -662,6 +665,42 @@ fast with the fork over CUDA P2P as with NVIDIA's NCCL over CUDA P2P, and llama.
 gain shows in programs made of many small calls, and in any program that started while the cards were idle. Each
 change has its own setting to turn it off ([nccl-reference.md](nccl-reference.md)). Numbers:
 [results/nccl.md](results/nccl.md#release-2-final).
+
+## Faster over CUDA P2P: RTX 30 cards on one machine
+
+**Nothing to set.** Since release `v2.32.7-vramshare.3` the fork is faster than NVIDIA's NCCL where CUDA offers P2P
+between RTX 30 cards. That is a machine with the P2P guide's [patched driver](glossary.md#stock-driver-patched-driver)
+and two or three RTX 3060 to 3090 cards. Use it in place of NVIDIA's NCCL; VRAMShare's transport stays off.
+
+- **Two cards: mid-sized sums up to 30 % faster.** The fork adds two cards' [all-reduces](glossary.md#all-reduce) of
+  12 KiB to 1 MiB with a kernel of its own: each card writes its part straight into the other card's memory, waits
+  once, and adds. NCCL's own path takes three steps for that. On two RTX 3090s: 64 KiB 29 % faster than NCCL's best,
+  16 KiB to 512 KiB 5-29 %. Larger calls go through NCCL on 8 channels instead of 2: about 5 % more bandwidth.
+- **Three cards: mid-sized sums 5-23 % faster.** NCCL's ring runs on fewer threads, and LL128, a protocol NVIDIA
+  allows on NVLink only, also runs over PCIe.
+- **All-gather and reduce-scatter 23-41 % faster** at mid sizes on two and three cards.
+- **The read tip is automatic.** The P2P guide's `NCCL_P2P_READ_ENABLE=1` made prompts faster on two cards on CPU
+  lanes and cost 26 % with a card behind the chipset. The fork turns reads on only where every pair qualifies: an AMD
+  CPU, every card on its lanes at PCIe 4.0 x8 or better.
+
+In whole programs on two RTX 3090s: llama.cpp read prompts about 4 % faster than with release .2 and generated about
+1 % faster. On three cards llama.cpp was level. **vLLM: keep its own all-reduce on**
+([vLLM where CUDA P2P works too](#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce)); the fork under it made
+vLLM generate up to 5 % faster at batch 8 to 256 and read prompts 9 % faster. Every check gave the same bits as
+NVIDIA's NCCL.
+
+Where these changes apply, and where they stay off:
+
+- Only RTX 30 cards (sm_86), all in one machine, every pair over CUDA P2P on PCIe. With a Tesla V100, a Turing or an
+  Ada card in the job, or across machines, the fork makes NVIDIA's choices, as release .2 did.
+- LL128 over PCIe only on an AMD CPU, the only host it was tested on. `NCCL_VRAMSHARE_LL128=2` allows it on any host:
+  try it on an Intel machine, compare the results, and tell us.
+- Not with VRAMShare's transport (`NCCL_VRAMSHARE_TRANSPORT=1`), which uses its own settings.
+
+To see them: run with `NCCL_DEBUG=INFO` and look for lines that start with `VRAMShare fork:`. On two RTX 3090s you see
+`one-shot all-reduce over CUDA P2P from 12288 to 1048576 bytes`, `8 channels set up for two ranks` and `LL128 allowed
+over CUDA P2P on PCIe`. Each change has its own setting to turn it off ([nccl-reference.md](nccl-reference.md)).
+Every rank must use the same settings. Numbers: [results/nccl.md](results/nccl.md#release-3-final).
 
 ## Limits
 

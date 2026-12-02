@@ -62,7 +62,7 @@ The exact numbers, with each machine and driver: [docs/results](docs/results/REA
 | GTX 750 Ti with an RTX 3090 | **works** |
 | RTX 2060 with an RTX 3060 | **works** |
 | Two Tesla V100s | **works** |
-| Three RTX 3090s | **works**; CUDA P2P works for these too and is the simpler route |
+| Three RTX 3090s | **works**; CUDA P2P works for these too and is the simpler route, and the NCCL fork is faster than NVIDIA's NCCL over it ([nccl.md](docs/nccl.md#faster-over-cuda-p2p-rtx-30-cards-on-one-machine)) |
 | Five cards of five generations in one machine | **works** |
 | RTX 40, RTX 50 and H100 cards | not tested yet; they run on the same driver code as the cards above |
 | Two cards behind the same chipset | **does not work**: nothing arrives, and nothing says so. Keep at most one card there |
