@@ -201,6 +201,10 @@ than both read. Save your work before trying a new layout.
   [root ports](glossary.md#root-port-host-bridge-socket), and keeps every pair with a chipset card in write mode.
 - Both reading through the chipset is slow as well (0.89 GB/s below); between two cards on CPU lanes, both reading
   ran clean and faster than writing in its one run.
+- With CUDA P2P on as well (the P2P guide's patched driver), vLLM's own all-reduce has both cards' kernels read each
+  other's memory. Pass `--disable-custom-all-reduce` when a card is behind the chipset or the two cards are different
+  chips. Two identical RTX 3090s on an X570's CPU lanes ran it clean
+  ([nccl.md](nccl.md#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce)).
 
 **When it happens:** two cards' copy engines read each other's memory at the same time, through the chipset. That is
 what `NCCL_VRAMSHARE_NOREAD` does when it names both cards of a pair: each fetches its incoming data from the other's
@@ -228,7 +232,8 @@ engines reading both ways at once did not
 
 The fork has chosen its read mode by itself since 2026-11-29. Since then both cards reading ran on pairs of two cards
 on CPU root ports in 59 test runs and in the training and vLLM runs of nccl.md (a Tesla V100 + RTX 3090 on two ports
-of one split slot, two RTX 3090s on an X570's CPU lanes), without a reset.
+of one split slot, two RTX 3090s on an X570's CPU lanes), without a reset. vLLM's own all-reduce, with CUDA P2P,
+ran clean on those two RTX 3090s in about 30 vLLM starts on 2026-12-02, prompts of 1,024 tokens included.
 
 ## A card on a PCIe x1 riser falls off the bus (Xid 79) when the driver starts it
 

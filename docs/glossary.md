@@ -106,6 +106,11 @@ cards add their parts up so that each has the full result. It happens after ever
 between the cards matters. All-gather, reduce-scatter and broadcast are its relatives. NCCL calls all of them
 collectives.
 
+<a id="vllms-own-all-reduce-custom-all-reduce"></a>
+vLLM has an all-reduce of its own, its **custom all-reduce**: a kernel in which both cards read each other's memory
+directly. vLLM uses it whenever CUDA offers P2P between the cards, and NCCL otherwise. `--disable-custom-all-reduce`
+turns it off.
+
 ### Tensor parallel, tensor split, layer split
 
 Two ways to put one model on several cards.

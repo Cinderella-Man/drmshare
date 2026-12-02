@@ -7,6 +7,11 @@
 
 ## 2026-12-02
 
+- **vLLM where CUDA P2P works too: keep vLLM's own all-reduce.** On two RTX 3090s with the P2P guide's patched driver,
+  vLLM's own all-reduce made it generate 26-37 % faster than with P2P off; the released fork under it changed
+  nothing, and carrying every sum instead it was 5-21 % slower
+  ([nccl.md](docs/nccl.md#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce), [the report](docs/results/nccl.md#two-rtx-3090s-with-cuda-p2p-vllms-own-all-reduce-against-the-fork-keep-vllms-own-all-reduce-on)).
+  `--disable-custom-all-reduce` stays the advice with a card behind the chipset or two different chips.
 - **Let your AI set it up.** [SETUP-WITH-AI.md](SETUP-WITH-AI.md) tells an AI agent (Claude Code, Codex and the like)
   how to set VRAMShare up on your machine: it checks your cards first, shows you the plan and waits for your yes, stops
   for the BIOS and every reboot, and times your own model before and after. [The setup page](https://cinderella-man.github.io/how-to-enable-p2p-on-nvidia-gpus/) picks the setup from

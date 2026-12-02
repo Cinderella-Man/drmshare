@@ -56,6 +56,10 @@ no fork. The fork was measured against it:
 - **With P2P on as well**, the fork keeps P2P for small calls and answers at P2P's speed. Stock NCCL reading across
   over P2P (`NCCL_P2P_READ_ENABLE=1`) is as fast on such a pair
   ([with real CUDA P2P too](../nccl.md#with-real-cuda-p2p-too-p2p-for-small-calls-read-mode-for-large-ones)).
+- **vLLM where CUDA P2P works: keep vLLM's own all-reduce.** The vLLM comparisons with CUDA P2P on this page ran with
+  vLLM's own all-reduce off. With it on, as vLLM sets it whenever CUDA offers P2P, vLLM generated 26-37 % faster than
+  with P2P off on two RTX 3090s, and the fork under it changed nothing; carrying every sum itself, the fork was 5-21 %
+  slower ([the report](#two-rtx-3090s-with-cuda-p2p-vllms-own-all-reduce-against-the-fork-keep-vllms-own-all-reduce-on)).
 
 **On both kinds of cards**, since 2026-12-01 the small calls go card to card too (`NCCL_VRAMSHARE_DIRECT=1`, direct
 mode). With the two lanes, that is the fastest route at every size on both test machines: vLLM on two RTX 3090s
@@ -134,6 +138,7 @@ Words the reports use:
 | Tesla V100 + GTX 1650 SUPER (x1 riser) + RTX 3090; then all three on a splitter in the CPU slot | the fork on a pair and on all three, llama.cpp | works on the pair and on the splitter; three cards were not faster than stock NCCL | [Three generations](#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090) |
 | GTX 1070 Ti (behind the chipset) + RTX 2060 + RTX 3090 + Tesla V100 (a splitter's CPU ports), PCIe 3.0 x4 each | the fork's check of every pair, its fallback, `readback` against `release` | a refused pair goes through system RAM, 0 wrong; `readback` 0 wrong where `release` failed, for 0.5 % of speed | [The pair check and `readback`](#the-pair-check-and-readback-tests) |
 | The same four cards | part of the traffic card to card, the rest through system RAM | llama.cpp prompts +6 % on four cards, +5 % on the RTX 3090 + Tesla V100 | [Both routes at once](#both-routes-at-once-on-cpu-lanes) |
+| Two RTX 3090s (PCIe 4.0 x8 each, CPU lanes), patched driver 615 | vLLM with CUDA P2P: its own all-reduce on and off, the released fork under it and carrying every sum | keep vLLM's own all-reduce on: 26-37 % faster generation than P2P off; the fork under it level, instead of it 5-21 % slower | [vLLM's own all-reduce against the fork](#two-rtx-3090s-with-cuda-p2p-vllms-own-all-reduce-against-the-fork-keep-vllms-own-all-reduce-on) |
 
 <a id="every-route-release-2"></a>
 ## Three RTX 3090s, and a Tesla V100 + RTX 3090 + RTX 2060: release .2 against NVIDIA's NCCL on every route (works; prompts +22 % on the V100 pair)
@@ -1039,3 +1044,52 @@ V100, PCIe 3.0 x4 each).
 - **Correct**: the back-to-back test through the mix on four cards, 4-32 MiB x 300, f32 and bf16, 0 wrong; perplexity
   identical chunk for chunk to stock NCCL **with four channels** (6.0012; with two channels both give 5.9937: four
   channels sum in another order, in stock NCCL too).
+
+<a id="two-rtx-3090s-with-cuda-p2p-vllms-own-all-reduce-against-the-fork-keep-vllms-own-all-reduce-on"></a>
+## Two RTX 3090s with CUDA P2P: vLLM's own all-reduce against the fork (keep vLLM's own all-reduce on)
+
+**In short:** on two identical cards with CUDA P2P, vLLM's own all-reduce is what makes vLLM fast: 26-37 % faster
+generation than with P2P off, where NCCL's P2P alone gave 5-13 %. The released fork under it changed nothing, and in
+its place, carrying every sum, the fork was 5-21 % slower. Leave vLLM's default on such a pair; the fork is for cards
+CUDA will not pair, where vLLM's own all-reduce cannot run.
+
+| | |
+|---|---|
+| Cards | two RTX 3090 24 GB, each on the CPU's lanes at PCIe 4.0 x8; a third RTX 3090 behind the chipset not used |
+| Board | X570, Ryzen 9 5900X |
+| Software | the P2P guide's patched driver 615.71.09 (CUDA P2P on), vLLM 0.34.0 with its own NCCL 2.30.7, release `v2.32.7-vramshare.2` (the CUDA 13.5 archive), Qwen2.5-1.5B-Instruct in bfloat16, tensor parallel 2, CUDA graphs, prefix caching off |
+| Who, when | our second test machine, 2026-12-02 |
+
+**Result:** tokens per second, the median of three starts with four timed rounds each, the order rotated between
+starts ([the script](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/benchmarks/vllm/batched.py)).
+Generating: 256 tokens for each of 1 to 256 chats at once; reading prompts: 64 different prompts of 1,024 tokens.
+
+| | P2P off | NCCL's P2P | vLLM's own all-reduce (vLLM's default) | the fork under it | the fork instead of it |
+|---|---|---|---|---|---|
+| Generating, 1 chat | 219 | 230 | **299** | 298 | 286 |
+| 8 chats | 1,288 | 1,371 | **1,750** | 1,749 | 1,594 |
+| 32 chats | 4,405 | 4,894 | **6,050** | 6,057 | 5,049 |
+| 64 chats | 7,175 | 7,797 | **9,795** | 9,787 | 7,747 |
+| 128 chats | 9,101 | 10,272 | **11,835** | 11,859 | 10,216 |
+| 256 chats | 10,808 | 12,162 | **13,610** | 13,600 | 12,108 |
+| Reading prompts | 21,166 | 23,677 | **23,750** | 23,778 | 23,719 |
+
+- P2P off, NCCL's P2P and vLLM's own all-reduce come from one run of three starts each, the fork's two columns from
+  a second run with vLLM's own all-reduce again. Its column is the mean of both runs' medians, which agreed within
+  0.1 %.
+  "P2P off" is `NCCL_P2P_DISABLE=1` with vLLM's own all-reduce off: what a stock driver gives.
+- **The fork under vLLM's own all-reduce: level** (within 0.3 % at every size). vLLM's kernel carries the sums the
+  fork would speed up.
+- **The fork instead of it: 4.5 % slower for one chat, 9-21 % at 8-256 chats**, prompts level. The fork's
+  [direct mode](../nccl.md#direct-mode-small-calls-card-to-card-too) and read mode were not set; they are for cards
+  CUDA will not pair.
+- No [Xid](../glossary.md#xid) in the kernel log. vLLM's own all-reduce ran clean in every start, about 30 on this pair
+  that day, prompts of 1,024 tokens included (on the P2P guide's test rig, a different board with a card behind the
+  chipset, this kernel reset the machine:
+  [troubleshooting](../troubleshooting.md#the-machine-resets-data-fabric-sync-flood)).
+
+**On the way:** nothing failed.
+
+**Not tested:** the RTX 3090 behind the chipset with vLLM's own all-reduce; a larger model; `vllm serve` with its web
+server; the fork's direct mode on this pair under vLLM; other boards.
+

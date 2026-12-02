@@ -314,8 +314,10 @@ parallelism and `mpirun` run it. Nothing changes in the program, and the setting
   1-2 ms per all-reduce. DDP does exactly that: it starts each bucket's all-reduce while the backward pass still runs.
   Newer cards do not show it. Stock NCCL costs 0-1 % with the setting.
 - **vLLM**:
-  - Its custom all-reduce needs CUDA P2P and turns itself off without it. `--disable-custom-all-reduce` makes that
-    explicit.
+  - Its own all-reduce, its [custom all-reduce](glossary.md#vllms-own-all-reduce-custom-all-reduce), needs CUDA P2P
+    and turns itself off without it, so on cards CUDA will not pair the fork carries every sum.
+    `--disable-custom-all-reduce` makes that explicit. Where CUDA P2P works too, keep it on with identical cards on
+    CPU lanes and turn it off otherwise ([vLLM where CUDA P2P works too](#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce)).
   - vLLM's own builds have no code for a Tesla V100 (sm_70): 0.33 and newer come for CUDA 13 only, and its CUDA 12.9
     builds left Volta out too. On a V100 it runs through [volta-forever](glossary.md#volta-forever)
     ([below](#vllm-on-a-tesla-v100-through-volta-forever)): its `main` in one process, its release v0.1.6 one process
@@ -569,13 +571,36 @@ It is an opt-in because the best ratio depends on the machine. Leave it out wher
 the narrow one, such as a Tesla V100 in a chipset slot. There the card-to-card route alone was far faster than system
 RAM, and an even split by channel would hold it back. The mix was not tried there.
 
+<a id="vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce"></a>
+### vLLM where CUDA P2P works too: keep vLLM's own all-reduce
+
+vLLM adds up the cards' results with a kernel of its own, its
+[custom all-reduce](glossary.md#vllms-own-all-reduce-custom-all-reduce), whenever CUDA offers P2P. That decides more
+than any NCCL on such a machine:
+
+- **Two identical cards, both on CPU lanes: leave it on, with or without the fork.** On two RTX 3090s on an X570's
+  CPU lanes it made vLLM generate 26-37 % faster than with P2P off, where NCCL's P2P alone gave 5-13 %, and read
+  prompts 12 % faster. The released fork under it changed nothing there (within 0.3 %). With vLLM's own all-reduce
+  off and the fork carrying every sum, vLLM was 5-21 % slower than with it on
+  ([the report](results/nccl.md#two-rtx-3090s-with-cuda-p2p-vllms-own-all-reduce-against-the-fork-keep-vllms-own-all-reduce-on)).
+- **A card in a chipset slot, or two different chips: pass `--disable-custom-all-reduce`.** In that kernel both cards
+  read each other's memory at once. On the P2P guide's test rig (a B550, two different Turing chips, one behind the
+  chipset) that reset the whole machine
+  ([the machine resets](troubleshooting.md#the-machine-resets-data-fabric-sync-flood)). On two RTX 3090s on CPU lanes
+  it ran clean in about 30 vLLM starts. Other boards are untested: save your work before the first long run, and if
+  the machine resets, pass the option.
+
+The vLLM numbers elsewhere on this page that compare with CUDA P2P ran with vLLM's own all-reduce off, so that NCCL
+carried every sum.
+
 ## Direct mode: small calls card to card too
 
 **On drivers 580 (closed) and 615, set `NCCL_VRAMSHARE_DIRECT=1` with `NCCL_VRAMSHARE_SPLIT_BYTES` (the setting
 above), on every rank: in every process of the job.** The small lane then goes card to card as well: small calls
 direct, large ones by copy engine. That was the fastest route at every size on both test machines:
 
-- Two RTX 3090s: vLLM's prompts 7 % faster than with CUDA P2P, token generation as fast as P2P.
+- Two RTX 3090s: vLLM's prompts 7 % faster than with CUDA P2P, token generation as fast as P2P (vLLM's own
+  all-reduce off in both; [with it on](#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce), vLLM is faster still).
 - A Tesla V100 + RTX 3090 on [PCIe 3.0 x4](glossary.md#pcie-slot-lanes-x4-x8-x16): small calls 18-25 % faster than
   through system RAM, GPT training as fast as the copy engines alone (18 % faster than through system RAM).
 
