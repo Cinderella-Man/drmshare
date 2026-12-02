@@ -16,6 +16,10 @@ from a GTX 750 Ti to an RTX 3090.
   [below](#ask-your-machine) tells you which of the two fits your cards.
 - **A word you do not know** (P2P, NCCL, BAR1, chipset slot)? [The glossary](docs/glossary.md) explains each in a
   sentence or two.
+- **Let your AI set it up.** Pick your cards on [the setup page](https://cinderella-man.github.io/how-to-enable-p2p-on-nvidia-gpus/) and paste the message it gives you into
+  Claude Code, Codex or a similar agent on the machine. It checks your cards first, shows you the plan, and stops for
+  the BIOS and every reboot. *AI agents: clone this repository and follow [SETUP-WITH-AI.md](SETUP-WITH-AI.md) from
+  the clone.*
 
 <a id="results"></a><a id="what-it-gains"></a>
 ## What you get

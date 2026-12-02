@@ -5,6 +5,13 @@
 - **Who it is for:** you set VRAMShare up a while ago and want to know what is new, or you want the date of a change.
 - **How to use it:** the guides describe the current state only; the dates live here.
 
+## 2026-12-02
+
+- **Let your AI set it up.** [SETUP-WITH-AI.md](SETUP-WITH-AI.md) tells an AI agent (Claude Code, Codex and the like)
+  how to set VRAMShare up on your machine: it checks your cards first, shows you the plan and waits for your yes, stops
+  for the BIOS and every reboot, and times your own model before and after. [The setup page](https://cinderella-man.github.io/how-to-enable-p2p-on-nvidia-gpus/) picks the setup from
+  your cards and gives you the message to paste. `AGENTS.md` and `CLAUDE.md` send agents to the file.
+
 ## 2026-12-01
 
 - **These pages rewritten for a reader who knows their cards and little else.** Every page opens with what it gets
