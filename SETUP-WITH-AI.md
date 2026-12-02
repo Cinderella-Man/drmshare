@@ -170,8 +170,9 @@ and "tell me 'done' when it is", wait, then run the step's check yourself. Never
     owner asked for our build, also turn on its tensor-parallel changes as [docs/nccl.md](docs/nccl.md) describes
     ("Faster: llama.cpp-vramshare's tensor-parallel changes": `GGML_CUDA_ALLREDUCE=split`, `GGML_META_ASYNC_AR=1`,
     `-ub 2048`, and a split of the work by memory first, then by speed). On a Tesla V100 + RTX 3090 they took prompts
-    from about 720 to 980 tokens/s. If they asked for plain llama.cpp, leave those settings off: the copy then behaves
-    as llama.cpp.
+    from about 720 to 980 tokens/s. If they asked for stock llama.cpp, leave those settings off: the copy then behaves
+    as llama.cpp. If they asked to leave their llama.cpp as it is, set nothing up for it, and say in the plan that
+    llama.cpp uses VRAMShare only when it is built with NCCL.
   - **Strata:** tell them before the plan: Strata's split mode, the one that exchanges data between the cards, runs
     only on cards of one generation, so on these cards Strata uses its layer split and gains little from VRAMShare.
 - **Step 10 (install for every boot).** Run the `--dry-run` first and show the owner the files it would write. Ask
