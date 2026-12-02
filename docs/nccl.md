@@ -77,8 +77,8 @@ so one download serves llama.cpp, PyTorch and vLLM. Which one:
 - Both run on x86_64 Linux with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12 and newer.
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.1
-A=nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.2
+A=nccl-vramshare-2.32.7-6092ec1-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-6092ec1-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
@@ -91,15 +91,15 @@ What each archive holds:
 
 | Archive | GPU code for | Driver |
 |---|---|---|
-| `nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: GTX 750 Ti and GTX 9xx (sm_50), Pascal (sm_60 and sm_61), Tesla V100 (sm_70), Turing (sm_75), Ampere (sm_80 and sm_86), Ada (sm_89). Newer cards (Hopper, Blackwell) run its PTX, portable code that is compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
-| `nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
+| `nccl-vramshare-2.32.7-6092ec1-cuda12.9-x86_64.tar.xz` | Maxwell to Ada: GTX 750 Ti and GTX 9xx (sm_50), Pascal (sm_60 and sm_61), Tesla V100 (sm_70), Turing (sm_75), Ampere (sm_80 and sm_86), Ada (sm_89). Newer cards (Hopper, Blackwell) run its PTX, portable code that is compiled the first time a program starts: 5.6 minutes on an RTX 5070 Laptop, then 1 s from CUDA's cache | one that runs CUDA 12 |
+| `nccl-vramshare-2.32.7-6092ec1-cuda13.5-x86_64.tar.xz` | Turing to Blackwell: sm_75, sm_80, sm_86, sm_89, sm_90 (Hopper), sm_100 and sm_120 (Blackwell: RTX 50xx) | 580 or newer |
 
 The archive's README lists the cards and drivers again. Its BUILDINFO says how it was built: in NVIDIA's CUDA image on
 Ubuntu 22.04, by [tools/nccl-release/build.sh](../tools/nccl-release/build.sh), which rebuilds it.
 
 The archives are built from the fork's commit that is pinned here as `tools/nccl-vramshare`:
 [Cinderella-Man/nccl-vramshare](https://github.com/Cinderella-Man/nccl-vramshare), branch `2.32.7-vramshare`. That is
-NVIDIA's `v2.32.7-1` tag plus eighteen commits. What each one added is in the [changelog](../CHANGELOG.md).
+NVIDIA's `v2.32.7-1` tag plus thirty-one commits. What each one added is in the [changelog](../CHANGELOG.md).
 
 **Or build it**, for your cards only:
 
@@ -160,7 +160,7 @@ layer split the cards exchange little, and a faster route gains nothing.
 | Setting | What it does |
 |---|---|
 | `NCCL_VRAMSHARE_TRANSPORT=1` | Turns the transport on. Without it the fork behaves as stock NCCL 2.32.7. |
-| `NCCL_VRAMSHARE_SPLIT_BYTES=4194304` | [Two lanes](glossary.md#read-mode-write-mode-direct-mode-the-two-lanes), so that token generation does not slow down. A call is one exchange between the cards. Calls of 4 MiB and more, as in reading a prompt, go card to card by copy engine; smaller ones, as in generating tokens, go through NCCL's shared system RAM, or with `NCCL_VRAMSHARE_DIRECT=1` card to card too. A copy engine takes 28-45 µs to start and finish, too slow for the many small calls of token generation. Set it only together with `NCCL_VRAMSHARE_TRANSPORT=1`. |
+| `NCCL_VRAMSHARE_SPLIT_BYTES=4194304` | [Two lanes](glossary.md#read-mode-write-mode-direct-mode-the-two-lanes), so that token generation does not slow down. A call is one exchange between the cards. Calls of 4 MiB and more, as in reading a prompt, go card to card by copy engine; smaller ones, as in generating tokens, go through NCCL's shared system RAM, or with `NCCL_VRAMSHARE_DIRECT=1` card to card too. A copy engine takes 28-45 µs to start and finish, too slow for the many small calls of token generation. **Three cards with one behind the chipset: `16777216`** (prompts as fast as CUDA P2P there, [below](#direct-mode-small-calls-card-to-card-too)). Set it only together with `NCCL_VRAMSHARE_TRANSPORT=1`. |
 | `NCCL_VRAMSHARE_DIRECT=1` | The small calls go card to card as well. Every pair tested got faster small calls, and vLLM's token generation ran as fast as with CUDA P2P. Tested on drivers 580 ([closed](glossary.md#closed-driver-open-kernel-modules)) and 615. How: NCCL's own kernels, its GPU code, write into the other card's memory, through VRAMShare's import ([direct mode](#direct-mode-small-calls-card-to-card-too)). |
 | `NCCL_VRAMSHARE_ORDER` | Leave the default, `readback`: it is safe on every link tested. `release` is a little faster but lets wrong data through when any link that carries peer writes is slow. Change it only if [nccl-reference.md](nccl-reference.md#nccl_vramshare_order-readback-or-release) says your machine qualifies. |
 
@@ -585,13 +585,19 @@ A copy engine is too slow to start for small calls, so without direct mode they 
   on two RTX 3090s; but on slow links the copy engines move large calls faster (2.75 against 2.45 GB/s on the V100 +
   RTX 3090), and they leave the card's cores to the program: in GPT training direct mode alone was only 3 % faster
   than system RAM there.
+- **Three cards with one in a slot behind the chipset: set the cut to `16777216`.** There the copy engines were up to
+  15 % slower than direct mode at 4-16 MiB, the size of llama.cpp's prompt sums. On three RTX 3090s (X570, the third
+  card behind the chipset) prompts went from about 1,580 to 1,720 tokens/s, as fast as NVIDIA's NCCL over CUDA P2P;
+  generation stayed the same. On two RTX 3090s on the CPU's lanes the copy engines are the faster lane from 4 MiB, so
+  `4194304` stays (`16777216` was within 1 % in llama.cpp).
 - **Where CUDA P2P works too**, the small lane keeps P2P first, as without direct mode.
 - **Check that it is used**: NCCL's log (`NCCL_DEBUG=INFO`) says `via VRAM (CUDA stores into the peer's memory` for
   the direct connections and `via VRAM (Vulkan copy engine` for the large lane's.
 - **Tested on** NVIDIA's closed 580 (Tesla V100, RTX 3090, RTX 2060) and 615 (three RTX 3090s), one process and one
   process per GPU, every collective, with every result checked; not yet on 595 or 580's open modules, and not under
-  volta-forever. If the import fails there, NCCL stops with an error naming it, instead of falling back: leave
-  `NCCL_VRAMSHARE_DIRECT` out on those.
+  volta-forever. If CUDA cannot map the other card's memory there, the pair check finds it before the first call:
+  that pair goes through system RAM, and a warning says why. That fallback was tested by making the import fail on
+  purpose, on both test machines.
 - Each direct connection shares about 10 MiB of the receiving card's
   [memory window](glossary.md#bar1-the-memory-window). With a 256 MB window that limits the number of channels.
 
@@ -602,10 +608,41 @@ The other card's buffers are VRAMShare's dma-buf, imported by `nvidia-drm` and h
 
 Numbers: [results/nccl.md](results/nccl.md#direct-mode-and-the-combined-mode).
 
+## Faster on every route: small calls, and cards that were idle at the start
+
+**Nothing to set.** Since release `v2.32.7-vramshare.2` the fork carries changes that work with VRAMShare, over
+CUDA P2P and through system RAM alike, also with `NCCL_VRAMSHARE_TRANSPORT` off:
+
+- **Small exchanges take fewer trips.** Between two cards, a small [all-reduce](glossary.md#all-reduce) goes as one
+  message each way instead of two in a row, and a call a little larger is split over two or more channels so that
+  each part still goes in one message. Between three cards, the smallest ones go in two messages instead of four.
+  These calls run on a short kernel of their own. On RTX 3090s over CUDA P2P, calls of up to 512 B took 6.1 µs
+  instead of 7.6 on two cards, 8 KiB 8.4 instead of 9.4, and calls of up to 504 B 8.2 instead of 10.7 on three.
+  Every card still gets the same bits.
+- **Small calls through system RAM and with direct mode start sooner.** Before its first message, every call read
+  how far the other card had got. Through system RAM and in VRAMShare's direct mode that number lives in system RAM,
+  so each call first waited for a trip across the slot. The fork keeps the value from the call before. With it,
+  VRAMShare is faster than CUDA P2P for every call up to 128 KiB between two RTX 3090s: 5.8 µs against 7.6 for the
+  smallest, 7.9 against 9.4 at 8 KiB. Between three cards the smallest calls took 8.2 µs (CUDA P2P 10.6).
+- **An idle card no longer slows a whole run.** When a program starts, NCCL reads how fast each card's slot runs. A
+  GeForce card that is idle at that moment runs its slot at the lowest speed. NCCL then plans every call for that
+  speed, for as long as the program runs: mid-sized calls up to 2.4 times slower. NVIDIA's own NCCL does this too.
+  The fork takes the fastest speed the card and its slot allow. vLLM and PyTorch start NCCL early and were hit;
+  llama.cpp starts it after loading the model, when the cards are busy.
+- **Less CPU work per call** while a program keeps sending on one stream, as llama.cpp does: its generation about
+  1 % faster, and small calls 5-10 % faster when one process drives two or three cards.
+
+For a whole program the gain is small where CUDA P2P works. On three RTX 3090s, llama.cpp and GPT training ran as
+fast with the fork over CUDA P2P as with NVIDIA's NCCL over CUDA P2P, and llama.cpp generated up to 1.5 % faster. The
+gain shows in programs made of many small calls, and in any program that started while the cards were idle. Each
+change has its own setting to turn it off ([nccl-reference.md](nccl-reference.md)). Numbers:
+[results/nccl.md](results/nccl.md#release-2-final).
+
 ## Limits
 
-- **Decode-sized transfers without direct mode gain nothing.** These are the small calls of token generation. Below
-  the lanes' cut (4 MiB) the fork is stock NCCL through system RAM. Where CUDA P2P is possible, real P2P stays ahead
+- **Decode-sized transfers without direct mode gain little.** These are the small calls of token generation. Below
+  the lanes' cut (4 MiB) the fork goes through system RAM as stock NCCL does, with only the
+  [smallest calls a little faster](#faster-on-every-route-small-calls-and-cards-that-were-idle-at-the-start). Where CUDA P2P is possible, real P2P stays ahead
   on them: vLLM's decode ran at 87-97 % of P2P on three RTX 3090s, 95-98 % between two of them in read mode. With
   `NCCL_VRAMSHARE_DIRECT=1` it ran as fast as P2P ([direct mode](#direct-mode-small-calls-card-to-card-too)).
 - **Read mode on three or more cards** only when every pair reads faster. With a card behind a chipset in the job, all

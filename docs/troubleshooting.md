@@ -19,6 +19,8 @@
 | `peer_vidmem_dmabuf` is missing after a reboot with the boot install: `No such file or directory`, `unknown parameter 'peer_vidmem_dmabuf' ignored`, `no common memory type` | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
 | `nvidia-drm is already loaded (from the initramfs?)` | [Boot install](#boot-install-after-a-reboot-peer_vidmem_dmabuf-is-missing) |
 | The NCCL fork goes through system RAM only when run as a service or in a container: not faster, and no message | [NCCL in a service](#nccl-every-pair-goes-through-system-ram-only-in-a-service) |
+| vLLM or PyTorch is fast in one start and slower in the next, with nothing changed; small NCCL calls two to three times slower than in another run | [NCCL slower in some starts](#nccl-slower-in-some-starts-than-in-others-the-cards-were-idle-when-it-started) |
+| Three cards: llama.cpp's prompts slower with VRAMShare than with CUDA P2P (about 8 %), generation as fast | [Three cards: prompts behind CUDA P2P](#three-cards-prompts-behind-cuda-p2p-the-lanes-cut) |
 
 The problems on the hardware side are the same as for [CUDA P2P](glossary.md#p2p-peer-to-peer-peer-access), NVIDIA's
 own way for one card to reach another card's memory: a board that does not carry traffic between cards, a chipset
@@ -458,3 +460,50 @@ shared buffers) only to a process that can open the card's render node, `/dev/dr
 
 **How it was found:** seen on three RTX 3090s, 2026-11-30: a model server running as its own user held none of
 `nvidia_drm`'s buffers.
+
+## NCCL slower in some starts than in others: the cards were idle when it started
+
+**You see:** the same vLLM or PyTorch run is fast one time and slower the next, with nothing changed. Or NCCL's
+all-reduces of 2 KB to 128 KB take two to three times longer than in another run: on two RTX 3090s, 18.5 µs at 2 KB
+instead of 7.9. Right before such a start, `nvidia-smi --query-gpu=pcie.link.gen.gpucurrent --format=csv` shows `1`
+for the cards.
+
+**What it means:** NCCL planned for slow slots. When a program starts NCCL, NCCL reads how fast each card's slot runs
+at that moment. A GeForce card that has nothing to do runs its slot at the lowest speed, PCIe 1.0, to save power, and
+speeds up as soon as data moves. NCCL does not read it again: it plans every later call for the slow speed, for as
+long as the program runs. NVIDIA's NCCL 2.32.6 and 2.32.7 do this, and so did this fork before its release
+`v2.32.7-vramshare.2`, with VRAMShare, over CUDA P2P and through system RAM. In vLLM through system RAM, one of two
+starts generated a single stream 17 % slower (211 against 256 tokens/s). llama.cpp starts NCCL after loading the
+model, when the cards are busy, and was not hit.
+
+**What to do:** use the fork's release `v2.32.7-vramshare.2` or newer ([nccl.md, step 1](nccl.md#1-get-the-nccl-fork-download-it-or-build-it)).
+It takes the fastest speed the card and its slot allow. Expected, with `NCCL_DEBUG=INFO`, in a start on idle cards:
+one line per card like `VRAMShare: GPU 0000:0b:00.0 link at 2.5 GT/s PCIe now (idle), modeled at 16.0 GT/s PCIe (its
+maximum)`. `NCCL_VRAMSHARE_CURRENT_LINK_SPEED=1` brings NCCL's own reading back.
+
+**How to check which state a run got**, with any NCCL: `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=TUNING` prints the bandwidth
+NCCL assumed for each algorithm. A start on idle cards shows about 0.1 GB/s for Ring; a start on busy cards several
+GB/s.
+
+**Cause:** `src/graph/xml.cc` takes a card's link speed from NVML's current PCIe generation, and the slot's maximum
+only for devices NVML does not know.
+
+**How it was found:** on three RTX 3090s, 2026-12-01, while comparing NCCL builds: the same build was slow in one
+start and fast in the next ([results](results/nccl.md#every-route-release-2)).
+
+## Three cards: prompts behind CUDA P2P (the lanes' cut)
+
+**You see:** with three cards, llama.cpp's prompts are about 8 % slower with VRAMShare than with NVIDIA's NCCL over
+CUDA P2P, while token generation is as fast. On three RTX 3090s (an X570 board, the third card in the slot behind the
+chipset): 1,580 tokens/s against 1,720 for a 512-token prompt.
+
+**What it means:** the lanes' cut sends the prompt's sums the slower way. With `NCCL_VRAMSHARE_SPLIT_BYTES=4194304`,
+calls of 4 MiB and more go by [copy engine](glossary.md#copy-engine). With a card behind the chipset, the copy engines
+were up to 15 % slower there than direct mode at 4 to 16 MiB, and llama.cpp's prompt sums are 5 to 10 MiB.
+
+**What to do:** set `NCCL_VRAMSHARE_SPLIT_BYTES=16777216` (with `NCCL_VRAMSHARE_DIRECT=1`). Expected: prompts as fast
+as with CUDA P2P (1,720 tokens/s on those three cards), generation unchanged. On two cards in the CPU's slots keep
+`4194304`: there the copy engines are the faster lane from 4 MiB. If unsure, run `llama-bench` with each value.
+
+**How it was found:** three RTX 3090s, 2026-12-02, both values and a run with every call direct, two rounds each
+([results](results/nccl.md)).

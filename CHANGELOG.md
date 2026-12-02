@@ -18,6 +18,21 @@
   earlier addresses, settings named `NCCL_DRMSHARE_*` are still read, `drmshare=off` still works, and
   `vramshare-boot install` replaces an install made by `drmshare-boot`. The published `-drmshare` branches and release
   tags stay as they were. The `nvidia-drm` option is unchanged: `peer_vidmem_dmabuf`.
+- **NCCL fork v2.32.7-vramshare.2** (`6092ec1`, branch `2.32.7-vramshare`): **faster on every route**
+  ([nccl.md](docs/nccl.md#faster-on-every-route-small-calls-and-cards-that-were-idle-at-the-start)). Small
+  all-reduces between two cards go as one message instead of two, the smallest between three cards as two instead of
+  four (`NCCL_VRAMSHARE_ONE_MSG`, `NCCL_VRAMSHARE_ONE_MSG3`), on a short kernel of their own
+  (`NCCL_VRAMSHARE_SMALL_KERNEL`), and two-card calls a little over the limit over two or more channels
+  (`NCCL_VRAMSHARE_ONE_MSG_CHANNELS`); small calls through system RAM and with direct mode no longer wait for a read
+  across the slot before they start (`NCCL_VRAMSHARE_HEAD_CACHE`); fewer CPU calls and less CPU work per call
+  (`NCCL_VRAMSHARE_FAST_ORDER`, `NCCL_VRAMSHARE_TUNING_CACHE`); and a card that was idle when the program started no
+  longer makes NCCL plan for its lowest link speed (`NCCL_VRAMSHARE_CURRENT_LINK_SPEED`; NVIDIA's NCCL 2.32.6 and
+  2.32.7 do this, up to 2.4 times slower for calls of 2-128 KiB). All on by default, with VRAMShare, over CUDA P2P and
+  through system RAM, each with a switch to turn it off. Direct mode now falls back to system RAM, with a warning, for
+  a pair whose memory CUDA cannot map, instead of stopping. The docs now say to set `NCCL_VRAMSHARE_SPLIT_BYTES` to
+  `16777216` with three cards and one behind the chipset: llama.cpp's prompts there as fast as with CUDA P2P. Against NVIDIA's NCCL 2.32.7 on a Tesla V100 + RTX 3090: llama.cpp prompts +22 %,
+  generation +7 %; on three RTX 3090s over CUDA P2P the smallest calls 17-20 % quicker and whole programs level
+  ([results](docs/results/nccl.md#every-route-release-2)).
 - **NCCL fork v2.32.7-vramshare.1** (`8007f23`, branch `2.32.7-vramshare`): **direct mode**
   ([nccl.md](docs/nccl.md#direct-mode-small-calls-card-to-card-too)). With `NCCL_VRAMSHARE_DIRECT=1` NCCL's own kernels
   write straight into the other card's memory, through VRAMShare's import handed to CUDA, so small calls go card to card

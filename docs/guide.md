@@ -202,8 +202,8 @@ Now your programs can use it. CUDA programs (llama.cpp, PyTorch, vLLM) move data
 route. Programs need no change. Get it once:
 
 ```bash
-R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.1
-A=nccl-vramshare-2.32.7-8007f23-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-8007f23-cuda13.5-x86_64
+R=https://github.com/Cinderella-Man/nccl-vramshare/releases/download/v2.32.7-vramshare.2
+A=nccl-vramshare-2.32.7-6092ec1-cuda12.9-x86_64       # or nccl-vramshare-2.32.7-6092ec1-cuda13.5-x86_64
 wget $R/$A.tar.xz $R/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar xf $A.tar.xz
@@ -249,6 +249,10 @@ tools/llama.cpp/build-cuda/bin/llama-bench -m model.gguf -ngl 99 -sm tensor -p 2
 
 `NCCL_VRAMSHARE_DIRECT=1` sends the small calls card to card too, by NCCL's own kernels instead of system RAM:
 token generation as fast as with CUDA P2P ([direct mode](nccl.md#direct-mode-small-calls-card-to-card-too)).
+
+With three cards and one of them in a slot behind the chipset (the third slot on most X570 and B550 boards), set
+`NCCL_VRAMSHARE_SPLIT_BYTES=16777216` instead. On three RTX 3090s that made prompts about 9 % faster, as fast as with
+CUDA P2P.
 
 Check that it is used: with `NCCL_DEBUG=INFO` the log has `VRAMShare:` lines and connections `via VRAM`.
 

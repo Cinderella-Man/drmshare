@@ -62,6 +62,12 @@ mode). With the two lanes, that is the fastest route at every size on both test 
 faster than with CUDA P2P (prompts 107 %, token generation 100 %), small calls on a Tesla V100 + RTX 3090 18-25 %
 faster than through system RAM ([direct mode](#direct-mode-and-the-combined-mode)).
 
+**On every route**, since release `v2.32.7-vramshare.2`, the fork also makes small calls faster over CUDA P2P and
+through system RAM (6.1 against 7.6 µs on two RTX 3090s over CUDA P2P), and a program no longer runs slow because the
+cards were idle when it started. With VRAMShare's direct mode, calls up to 128 KiB between two RTX 3090s are now
+faster than with CUDA P2P (5.8 against 7.6 µs for the smallest). Over CUDA P2P, llama.cpp and training ran as fast as
+with NVIDIA's NCCL ([release .2 on every route](#every-route-release-2), [final build](#release-2-final)).
+
 **Where the gain is small or none:**
 
 - **One stream of generated text**, without direct mode. On the pairs CUDA will not pair, vLLM's single stream and
@@ -111,6 +117,8 @@ Words the reports use:
 
 | Cards and their slots | What was measured | Outcome | Report |
 |---|---|---|---|
+| Three RTX 3090s (two on CPU lanes at PCIe 4.0 x8, one behind the chipset at x4), patched driver 615 | release `.2` as released against NVIDIA's NCCL 2.32.7 through system RAM and over CUDA P2P: llama.cpp, GPT training, all-reduce; the lanes' cut on three cards | VRAMShare faster than CUDA P2P for calls up to 128 KiB on two cards (5.8 against 7.6 µs); generation level with CUDA P2P or ahead; three-card prompts as fast as CUDA P2P with the cut at 16 MiB | [Release .2 as released](#release-2-final) |
+| Three RTX 3090s (two on CPU lanes at PCIe 4.0 x8, one behind the chipset at x4), patched driver 615; Tesla V100 + RTX 3090 (PCIe 3.0 x4 each, one split CPU slot) with an RTX 2060 (x4 behind the chipset), closed 580 | release `.2` against NVIDIA's NCCL 2.32.7 through system RAM and over CUDA P2P: llama.cpp, GPT training, all-reduce | Tesla V100 + RTX 3090: prompts +22 %, generation +7 %, training +19-22 %; RTX 3090s: VRAMShare within 2-8 % of CUDA P2P, the fork over CUDA P2P 17-20 % quicker on the smallest calls | [Release .2 on every route](#every-route-release-2) |
 | Two RTX 3090s (PCIe 4.0 x8 each, CPU lanes); Tesla V100 + RTX 3090 (PCIe 3.0 x4 each, one split CPU slot) with an RTX 2060 (x4 behind the chipset) | vLLM, GPT training and all-reduce on every route, with direct mode | both settings together: vLLM prompts at 107 % of CUDA P2P and generation at 100 % on the RTX 3090s; small calls 18-25 % faster on the Tesla V100 + RTX 3090 | [Direct mode and the combined mode](#direct-mode-and-the-combined-mode) |
 | Tesla V100 (PCIe 3.0 x4 chipset slot) + RTX 3090 (PCIe 4.0 x16) | llama.cpp prompts and generation, all-reduce | prompts +29 % with plain llama.cpp, +5 % with its speed-ups; generation the same | [Tesla V100 in a chipset slot + RTX 3090](#tesla-v100--rtx-3090-all-reduce-and-llamacpp) |
 | not named | thousands of all-reduces back to back, every element checked | caught the first version's bug, which NCCL's own test missed | [The back-to-back test](#the-back-to-back-test) |
@@ -126,6 +134,186 @@ Words the reports use:
 | Tesla V100 + GTX 1650 SUPER (x1 riser) + RTX 3090; then all three on a splitter in the CPU slot | the fork on a pair and on all three, llama.cpp | works on the pair and on the splitter; three cards were not faster than stock NCCL | [Three generations](#three-generations-a-v100-a-gtx-1650-super-and-an-rtx-3090) |
 | GTX 1070 Ti (behind the chipset) + RTX 2060 + RTX 3090 + Tesla V100 (a splitter's CPU ports), PCIe 3.0 x4 each | the fork's check of every pair, its fallback, `readback` against `release` | a refused pair goes through system RAM, 0 wrong; `readback` 0 wrong where `release` failed, for 0.5 % of speed | [The pair check and `readback`](#the-pair-check-and-readback-tests) |
 | The same four cards | part of the traffic card to card, the rest through system RAM | llama.cpp prompts +6 % on four cards, +5 % on the RTX 3090 + Tesla V100 | [Both routes at once](#both-routes-at-once-on-cpu-lanes) |
+
+<a id="every-route-release-2"></a>
+## Three RTX 3090s, and a Tesla V100 + RTX 3090 + RTX 2060: release .2 against NVIDIA's NCCL on every route (works; prompts +22 % on the V100 pair)
+
+*Measured with an earlier build of release .2. The released build's numbers on the RTX 3090s, with faster small calls: [release .2 as released](#release-2-final).*
+
+**In short:** release `v2.32.7-vramshare.2` of the fork, against NVIDIA's own NCCL 2.32.7. On a Tesla V100 + RTX 3090,
+which CUDA will not pair, llama.cpp read prompts 22 % faster than with NVIDIA's NCCL through system RAM and generated
+7 % faster. On three RTX 3090s, which the P2P guide's driver pairs, VRAMShare came within 2 % of CUDA P2P on two cards
+and stayed 8 % behind it on three. Over CUDA P2P the fork was as fast as NVIDIA's NCCL in whole programs and 17-20 %
+quicker on the smallest calls.
+
+| | |
+|---|---|
+| Cards | three RTX 3090s 24 GB: two on CPU lanes at PCIe 4.0 x8 (GPUs 1 and 2), one behind the chipset at PCIe 4.0 x4 (GPU 0). On the other machine a Tesla V100 32 GB and an RTX 3090, PCIe 3.0 x4 each on one CPU slot split four ways, and an RTX 2060 at PCIe 3.0 x4 behind the chipset |
+| Board | X570 with a Ryzen 9 5900X (the RTX 3090s); B550 with a Ryzen 9 3900X (the V100 machine) |
+| Software | RTX 3090s: the P2P guide's patched driver 615.71.09 with VRAMShare's option in its `nvidia-drm`. V100 machine: NVIDIA's closed 580.178.04 with VRAMShare's `nvidia-drm`. The release archives themselves (CUDA 13.5 on the RTX 3090s, CUDA 12.9 on the V100 machine); NVIDIA's NCCL 2.32.7 built from its tag with every collective |
+| Who, when | our test machines, 2026-12-01 |
+
+Four routes, one process per card:
+
+- **NVIDIA's NCCL, system RAM**: NVIDIA's NCCL with CUDA P2P off (`NCCL_P2P_DISABLE=1`).
+- **NVIDIA's NCCL, CUDA P2P**: `NCCL_P2P_LEVEL=SYS`, and `NCCL_P2P_READ_ENABLE=1` on the two cards on CPU lanes, as
+  the P2P guide sets it.
+- **The release, VRAMShare**: the combined mode (`NCCL_VRAMSHARE_TRANSPORT=1`, `NCCL_VRAMSHARE_SPLIT_BYTES=4194304`,
+  `NCCL_VRAMSHARE_DIRECT=1`) with CUDA P2P off, as on cards CUDA will not pair.
+- **The release, CUDA P2P**: the transport off, the same settings as NVIDIA's NCCL over CUDA P2P.
+
+Each was run twice, the second round in reverse order. Both numbers are given where they differ.
+
+**Result, three RTX 3090s.** llama.cpp (`llama-bench`, tensor split over NCCL: `-sm tensor`), Qwen3.8-27B
+UD-IQ2_XXS, tokens per second, prompt (pp512) / generation (tg128):
+
+| Route | GPUs 1 + 2 | all three |
+|---|---|---|
+| NVIDIA's NCCL, system RAM | 1,699-1,703 / 70.2-70.5 | 1,377-1,384 / 74.1-74.9 |
+| NVIDIA's NCCL, CUDA P2P | 1,850-1,855 / 72.3-72.5 | 1,718-1,729 / 82.6-83.6 |
+| **the release, VRAMShare** | **1,824-1,827 / 72.4-72.7** | **1,586-1,589 / 83.1-83.5** |
+| the release, CUDA P2P | 1,854-1,856 / 72.7-72.8 | 1,729-1,730 / 83.8-83.9 |
+
+GPT-125M training (PyTorch DDP, 30 steps), ms per step: GPUs 1 + 2: system RAM 151.0-151.3, CUDA P2P 131.7-131.9,
+**VRAMShare 131.2-131.3**, the release over CUDA P2P 131.8-131.9. All three: system RAM 236.7-237.3, CUDA P2P
+181.4-182.5, **VRAMShare 182.6**, the release over CUDA P2P 181.7-182.3.
+
+All-reduce, µs up to 512 KiB, bus GB/s above, GPUs 1 + 2:
+
+| Route | 8 B | 512 B | 2 KiB | 8 KiB | 32 KiB | 128 KiB | 512 KiB | 2 MiB | 8 MiB | 128 MiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| NVIDIA's NCCL, system RAM | 8.73-8.80 | 8.86-8.92 | 9.09-9.21 | 11.53 | 17.9 | 46.0 | 97.7-98.7 | 6.55 | 6.90 | 7.01 |
+| NVIDIA's NCCL, CUDA P2P | 7.63-7.65 | 7.56-7.66 | 7.56-7.65 | 9.34-9.37 | 14.3 | 35.4-35.6 | 76.3 | 9.22-9.24 | 10.2 | 10.53 |
+| **the release, VRAMShare** | **6.54-6.68** | **6.74-6.77** | **7.34-7.67** | **9.83-10.04** | **14.5-14.7** | **35.3-35.4** | **82.0-82.4** | **8.22** | **9.5-9.6** | **10.86** |
+| the release, CUDA P2P | 6.24-6.27 | 6.39 | 7.03-7.06 | 9.94 | 14.5 | 35.5 | 76.5-76.8 | 9.25 | 10.2 | 10.53 |
+
+All three cards (24 B and 504 B instead of 8 B and 512 B, sizes that split into three):
+
+| Route | 24 B | 504 B | 2 KiB | 8 KiB | 32 KiB | 128 KiB | 512 KiB | 2 MiB | 8 MiB | 128 MiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| NVIDIA's NCCL, system RAM | 14.2 | 14.8-14.9 | 15.3 | 24.8 | 35.4-36.4 | 88.0-88.2 | 205-207 | 3.81-3.82 | 3.83-3.84 | 3.91-3.92 |
+| NVIDIA's NCCL, CUDA P2P | 10.6 | 10.7 | 11.0 | 13.3-13.4 | 22.1-22.2 | 66.3-66.4 | 143 | 5.81-5.83 | 6.19-6.20 | 6.34-6.36 |
+| **the release, VRAMShare** | **9.3** | **9.1-9.3** | **12.2-12.4** | **14.6** | **23.4-23.5** | **70.7** | **147** | **5.81-5.83** | **5.5** | **6.14-6.15** |
+| the release, CUDA P2P | 8.5 | 8.6-8.7 | 11.0-11.1 | 13.2 | 22.0-22.1 | 66.6-66.8 | 143-144 | 5.80-5.83 | 6.19-6.20 | 6.33 |
+
+**Result, Tesla V100 + RTX 3090** (CUDA has no peer access here, so no CUDA P2P route). llama.cpp (`-sm tensor`),
+Qwen3.8-27B UD-Q3_K_XL: prompts (pp512) 709-710 tokens/s through system RAM, **869-871 with the release** (+22 %);
+generation (tg128) 42.2-42.3 against **45.3-45.4** (+7 %). GPT-125M training: 260.5 and 265.3 ms per step through
+system RAM, **217.8 with the release**. All-reduce, µs up to 512 KiB, bus GB/s above:
+
+| Cards | Route | 8 B | 2 KiB | 32 KiB | 128 KiB | 512 KiB | 2 MiB | 128 MiB |
+|---|---|---|---|---|---|---|---|---|
+| Tesla V100 + RTX 3090 | NVIDIA's NCCL, system RAM | 11.2-11.3 | 12.9-13.1 | 40.8-41.1 | 100.3 | 288-290 | 2.02-2.04 | 2.12 |
+| | **the release, VRAMShare** | **8.0** | **9.2** | **33.0-33.2** | **75.8-76.0** | **233** | **2.45-2.46** | **2.75** |
+| RTX 2060 + Tesla V100 | NVIDIA's NCCL, system RAM | 12.3-12.4 | 14.6-15.1 | 44.3-46.4 | 105-112 | 304-308 | 1.80-1.81 | 1.86-1.87 |
+| | **the release, VRAMShare** | **9.5-9.8** | **11.1-11.4** | **33.3-33.8** | **79.6-80.0** | **219-222** | **2.63-2.65** | **2.70-2.71** |
+| all three | NVIDIA's NCCL, system RAM | 15.7-16.0 (24 B) | 18.6-18.7 | 53.8-54.7 | 132-135 | 370-371 | 2.00 | 2.08-2.09 |
+| | **the release, VRAMShare** | **10.6 (24 B)** | **14.7** | **47.4** | **110.4-110.5** | **369-370** | **1.98-1.99** | **2.05** |
+
+**What changed for whole programs, and what did not:** on the Tesla V100 + RTX 3090, all of the gain over system RAM
+is VRAMShare's. On the RTX 3090s, llama.cpp and training ran as fast with the release over CUDA P2P as with NVIDIA's
+NCCL over CUDA P2P: the release's own changes show in the smallest calls (6.3 against 7.6 µs on two cards, 8.6
+against 10.6 on three), which these programs make too few of to matter. With VRAMShare, three cards stayed 8 % behind
+CUDA P2P on prompts: the third card sits behind the chipset, and VRAMShare's calls of 2 KiB and of 8 MiB were slower
+there than CUDA P2P's.
+
+**Checked:** both archives passed their release tests before any of this was published: 17 NCCL runs on the RTX
+3090s and 12 on the V100 machine, every result of every size compared, 0 wrong; every card's all-reduce results bit
+for bit the same on random numbers (3,931,920 values on each machine); the deterministic training run's final weights
+the same as the release before. No [Xid](../glossary.md#xid) in the [kernel log](../glossary.md#kernel-log) on either
+machine.
+
+**On the way:** a first comparison on the RTX 3090s showed NVIDIA's NCCL over CUDA P2P up to 2.4 times slower for
+calls of 2-128 KiB in some starts. The cause was the cards' idle link at the moment NCCL started
+([nccl.md](../nccl.md#faster-on-every-route-small-calls-and-cards-that-were-idle-at-the-start)); the fork fixes it
+since this release. Every all-reduce run here started right after a warm-up run, and NVIDIA's NCCL over CUDA P2P
+gave its normal numbers (7.6 µs at 2 KiB, not 18.5), so it was measured at its best.
+
+**Not tested:** vLLM in this comparison (its run was disturbed and is to be repeated); four or more cards with this
+release; drivers 595 and 580's open modules with direct mode.
+
+<a id="release-2-final"></a>
+## Three RTX 3090s: release .2 as released, against NVIDIA's NCCL on every route (works; small calls faster with VRAMShare than with CUDA P2P)
+
+**In short:** the release `v2.32.7-vramshare.2` as published, on three RTX 3090s that the P2P guide's driver pairs.
+Between two cards, VRAMShare now finishes every call up to 128 KiB sooner than NVIDIA's NCCL over CUDA P2P: 5.8 µs
+against 7.6 for the smallest. llama.cpp generates as fast as with CUDA P2P or a little faster on every route. With
+three cards and one behind the chipset, prompts are as fast as CUDA P2P once the lanes' cut is set to 16 MiB.
+
+| | |
+|---|---|
+| Cards | three RTX 3090s 24 GB: two on CPU lanes at PCIe 4.0 x8 (GPUs 1 and 2), one behind the chipset at PCIe 4.0 x4 (GPU 0) |
+| Board | X570 with a Ryzen 9 5900X |
+| Software | the P2P guide's patched driver 615.71.09 with VRAMShare's option in its `nvidia-drm`; the release's CUDA 13.5 archive; NVIDIA's NCCL 2.32.7 built from its tag with every collective |
+| Who, when | our test machine, 2026-12-02 |
+
+The same four routes as in [the earlier build's report](#every-route-release-2), one process per card, two rounds,
+the second in reverse order.
+
+**Result.** llama.cpp (`-sm tensor`), Qwen3.8-27B UD-IQ2_XXS, tokens per second, prompt (pp512) / generation (tg128):
+
+| Route | GPUs 1 + 2 | all three |
+|---|---|---|
+| NVIDIA's NCCL, system RAM | 1,709-1,723 / 70.9-71.6 | 1,376-1,384 / 74.2-74.8 |
+| NVIDIA's NCCL, CUDA P2P | 1,866-1,878 / 72.7-73.4 | 1,723-1,733 / 82.9-83.9 |
+| **the release, VRAMShare** | **1,835-1,850 / 73.6-74.3** | **1,589-1,592 / 84.2-84.5** |
+| the release, CUDA P2P | 1,867-1,872 / 73.6-74.1 | 1,731-1,734 / 84.6-84.7 |
+
+With the lanes' cut at 16 MiB (`NCCL_VRAMSHARE_SPLIT_BYTES=16777216`, measured the same night on the release
+candidate), VRAMShare's three-card prompts were **1,722 tokens/s** in both rounds (NVIDIA over CUDA P2P 1,709-1,725);
+with every call direct 1,713-1,720. On GPUs 1 + 2 the cut at 16 MiB gave 1,814-1,820 / 73.7-74.0, the usual 4 MiB
+1,824-1,828 / 73.2-73.3: there the copy engines are the faster lane from 4 MiB (8 MiB: copy engines 9.3-10.1 GB/s,
+direct 8.6-8.7), while on three cards direct mode was as fast as CUDA P2P at every size and the copy engines up to
+15 % slower at 6 MiB.
+
+GPT-125M training (PyTorch DDP), ms per step: GPUs 1 + 2: system RAM 150.8, CUDA P2P 131.4, **VRAMShare 130.8-130.9**,
+the release over CUDA P2P 131.4-131.6. All three: system RAM 236.8-237.0, CUDA P2P 181.1-181.8, **VRAMShare
+182.4-182.6**, the release over CUDA P2P 181.4-181.5.
+
+All-reduce, µs up to 512 KiB, bus GB/s above, GPUs 1 + 2:
+
+| Route | 8 B | 512 B | 2 KiB | 8 KiB | 32 KiB | 128 KiB | 512 KiB | 8 MiB | 128 MiB |
+|---|---|---|---|---|---|---|---|---|---|
+| NVIDIA's NCCL, system RAM | 8.74-8.77 | 8.97-9.06 | 9.13-9.19 | 11.48-11.51 | 17.8-18.0 | 45.9-46.4 | 97.1-97.4 | 6.90 | 7.00-7.02 |
+| NVIDIA's NCCL, CUDA P2P | 7.57-7.60 | 7.50-7.65 | 7.66-7.77 | 9.34-9.37 | 14.3 | 35.5 | 75.9-76.1 | 10.2 | 10.53-10.54 |
+| **the release, VRAMShare** | **5.78-5.80** | **5.80-5.86** | **6.06-6.07** | **7.87-7.92** | **13.7** | **34.5-34.7** | **82.0-82.2** | **9.6-9.7** | **10.86-10.87** |
+| the release, CUDA P2P | 6.11-6.16 | 6.15-6.16 | 6.43-6.46 | 8.39-8.40 | 14.1 | 35.0-35.1 | 75.7-75.9 | 10.2 | 10.53-10.54 |
+
+All three cards (24 B and 504 B instead of 8 B and 512 B, sizes that split into three):
+
+| Route | 24 B | 504 B | 2 KiB | 8 KiB | 32 KiB | 128 KiB |
+|---|---|---|---|---|---|---|
+| NVIDIA's NCCL, system RAM | 14.1-15.0 | 14.7-16.3 | 15.4-16.7 | 25.0-26.5 | 35.7-37.9 | 87.9-91.9 |
+| NVIDIA's NCCL, CUDA P2P | 10.6 | 10.8-10.9 | 11.0 | 13.3-13.4 | 22.1-22.2 | 66.3-66.4 |
+| **the release, VRAMShare** | **8.2-8.3** | **8.3-8.4** | **11.3** | **13.6-13.8** | **21.8-21.9** | **70.2** |
+| the release, CUDA P2P | 7.8-8.2 | 8.2-8.3 | 10.6-10.7 | 13.1 | 21.8 | 66.2-66.3 |
+
+Checked: the release test of both archives (every collective, one process and one process per card, CUDA graphs,
+re-inits, 5,000-call soaks, direct mode's fallback) with every result checked, 0 wrong; the deterministic training
+run's weights the same as with release `.1`; groups of up to four all-reduces of mixed sizes up to 4 MiB and types on
+every route, two and three cards, 0 wrong of 1.2-1.8 billion elements per run; and a 90-minute soak on every route
+(737 runs of those tests and NCCL's own checked soaks), 0 wrong; no driver error logged.
+
+**What changed for whole programs, and what did not:** the release's later changes are in small calls, so llama.cpp's
+prompts and training stayed where the earlier build had them. Generation gained a little on every route. The
+three-card prompt gap to CUDA P2P was the lanes' cut, not the release: with 16 MiB it is gone.
+
+**On the way:** a test of ours reported wrong results in calls of 512 KiB to 1 MiB. It was the test's own upload of
+its inputs, which could still be arriving when the calls started; NVIDIA's own NCCL failed it the same way, and the
+corrected test passes on every build.
+
+**Result, Tesla V100 + RTX 3090** (the same build's CUDA 12.9 archive, NVIDIA's closed 580.178.04 with VRAMShare's
+`nvidia-drm`, Qwen3.8-27B UD-Q3_K_XL, 2026-12-02): prompts (pp512) **864-867 tokens/s** against 702-707 with NVIDIA's
+NCCL through system RAM (+22 %), generation (tg128) **45.7-45.8** against 42.3-42.8 (+7-8 %); GPT-125M training
+**217.7-217.9 ms per step** against 260.3-265.6. All-reduce, µs: Tesla V100 + RTX 3090 8 B **7.0** (system RAM
+11.1-11.2), 2 KiB **8.3** (12.8), 32 KiB **32.6** (41.1); RTX 2060 + Tesla V100 8 B **8.2** (12.1-12.2); all three
+24 B **9.7** (15.9-16.0); 128 MiB 2.75 GB/s (2.08-2.09). The release test on that machine (every collective, soaks,
+direct mode's fallback, three cards): 0 wrong, the deterministic training run's weights the same as with release
+`.1`. Against release `.1` on the same machine and day: small calls 26-32 % quicker (8 B 7.0 against 10.3-10.4 µs),
+prompts the same (864-867 against 859-869), generation 2-3 % faster, training the same.
+
+**Not tested:** drivers 595 and 580's open modules with direct mode; four or more cards; the cut at 16 MiB on other
+three-card boards.
 
 <a id="direct-mode-and-the-combined-mode"></a>
 ## Two RTX 3090s, and a Tesla V100 + RTX 3090 + RTX 2060: direct mode and the combined mode (fastest route)
