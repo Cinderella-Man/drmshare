@@ -430,6 +430,36 @@ def ver(v):
     return f'{v[0]}.{v[1]}'
 
 
+def nccl_tip_lines(gpus, intel):
+    """The NCCL lines for a set CUDA pairs over P2P: with RTX 30 cards only (compute capability 8.6), VRAMShare's NCCL
+    fork first (release v2.32.7-vramshare.3: reads where every card is on an AMD CPU's lanes, a two-card kernel of its
+    own); then the read setting for stock NCCL, said to be measured on RTX 3090s on an AMD board only."""
+    lines = []
+    if len(gpus) < 2:
+        return lines
+    rtx30 = all(getattr(g, 'cc', None) == (8, 6) for g in gpus)
+    if rtx30:
+        lines.append('  with RTX 30 cards only, better than stock NCCL: VRAMShare\'s NCCL fork, release '
+                     'v2.32.7-vramshare.3, a drop-in libnccl.so.2 that is faster over P2P with nothing to set. '
+                     + ('It reads instead of writing where every card is on an AMD CPU\'s lanes (NCCL_P2P_READ_ENABLE=1 '
+                        'by itself) and adds' if not intel else 'It adds')
+                     + ' two cards\' mid-sized all-reduces with a kernel of its own (two RTX 3090s: 22-37 % faster at '
+                     '32-512 KiB, llama.cpp generation 3 % faster; measured on two and three cards): '
+                     f'{P2P_GUIDE}/blob/main/docs/procedure.md#rtx-30-cards-an-nccl-that-is-faster-over-p2p')
+    if all(g.place == 'cpu' for g in gpus):
+        caveat = '' if rtx30 and not intel else ('; measured on RTX 3090s on an AMD board only, so compare with and '
+                                                 'without on this machine')
+        lines.append(('  with stock NCCL and every card on CPU lanes' if rtx30 else '  with every card on CPU lanes')
+                     + ', also export NCCL_P2P_READ_ENABLE=1: each card reads from the other instead of writing into it '
+                     '(two RTX 3090s on an AMD X570: prompts and training about 6 % faster, large all-reduces +19 %)'
+                     + caveat)
+    else:
+        lines.append(('  with stock NCCL, leave' if rtx30 else '  leave') + ' NCCL_P2P_READ_ENABLE off on this machine: '
+                     'with a card behind a chipset or switch in the job it made large all-reduces 43 % slower (it '
+                     'applies to every pair)' + ('; the fork leaves it off here by itself' if rtx30 else ''))
+    return lines
+
+
 def main():
     ap = argparse.ArgumentParser(description='Which multi-GPU setup fits the NVIDIA cards in this machine, and what '
                                              'is left to install.')
@@ -786,14 +816,8 @@ def main():
                                                    ' With three or more cards on an AMD CPU set NCCL_P2P_LEVEL=PHB '
                                                    '(one socket; SYS across sockets), or NCCL stays in host memory.'
                                                    if len(gpus) >= 3 else ''))
-        if len(gpus) > 1 and all(g.place == 'cpu' for g in gpus):
-            print('  with every card on CPU lanes, also export NCCL_P2P_READ_ENABLE=1: each card reads from the other '
-                  'instead of writing into it (two RTX 3090s on an AMD X570: prompts and training about 6 % faster, '
-                  'large all-reduces +19 %)' + ('; measured on AMD only, so compare with and without on this Intel '
-                                                'board' if intel else ''))
-        elif len(gpus) > 1:
-            print('  leave NCCL_P2P_READ_ENABLE off on this machine: with a card behind a chipset or switch in the job '
-                  'it made large all-reduces 43 % slower (it applies to every pair)')
+        for line in nccl_tip_lines(gpus, intel):
+            print(line)
     else:
         why = ('a Volta, Pascal or Maxwell card next to a newer one: those need NVIDIA\'s closed driver, which the '
                'P2P patch cannot change' if old else

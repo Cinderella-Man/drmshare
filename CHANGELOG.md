@@ -18,6 +18,9 @@
   2 %; on three, generation 2 %; vLLM with its own all-reduce on: up to 5 % faster generation than vLLM as installed
   ([results](docs/results/nccl.md#release-3-final)). Other cards and VRAMShare's routes run as with `.2`. New:
   `NCCL_VRAMSHARE_SPLIT_BYTES=auto` times both lanes at start and sets the cut for the machine (opt-in).
+- **`tools/which-setup.py` names the fork's release `.3` first for a set of RTX 30 cards that CUDA pairs**; its
+  `NCCL_P2P_READ_ENABLE=1` tip stays for stock NCCL, and for other cards or an Intel board it now says the tip was
+  measured on RTX 3090s on an AMD board.
 
 ## 2026-12-02
 
