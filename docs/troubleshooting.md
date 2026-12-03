@@ -13,6 +13,7 @@
 | A card reads wrong data for a moment (`0xffffffff`), or a Tesla V100 logs `Xid 32` | [A Tesla V100 in a chipset slot freezes](#a-tesla-v100-in-a-chipset-slot-freezes-xid-62-while-another-card-reads-its-memory) |
 | A copy finishes without an error, but nothing arrived | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives), [a board that does not carry traffic between cards](#a-board-that-does-not-carry-traffic-between-cards-the-copy-finishes-nothing-arrives) |
 | A card stops answering: `Xid 119`, `Timeout after 45s of waiting for RPC response from GPU GSP`, then `Xid 154`, `GPU Reset Required` | [Two cards behind one AMD chipset](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives) |
+| Two cards on two CPU sockets of a server (an X99, X79 or ProLiant with two Xeons): slower with VRAMShare than without it | [Two cards on two CPU sockets](#two-cards-on-two-cpu-sockets-slower-than-system-ram) |
 | The whole machine freezes and resets; the next boot logs `data fabric sync flood` | [The machine resets](#the-machine-resets-data-fabric-sync-flood) |
 | A card on an x1 riser falls off the bus when the driver starts: `Xid 79`, `GPU has fallen off the bus`, `RmInitAdapter failed` | [A card on a PCIe x1 riser](#a-card-on-a-pcie-x1-riser-falls-off-the-bus-xid-79-when-the-driver-starts-it) |
 | The kernel log fills with `dmaAllocMapping_GM107` lines while a model loads, or `VK_ERROR_OUT_OF_DEVICE_MEMORY` | [Static BAR1](#vulkan-the-kernel-log-fills-with-dmaallocmapping_gm107-cant-alloc-va-space) |
@@ -166,6 +167,36 @@ one accepted it. Then the copy engine "finished" (0.21 GB/s) and nothing arrived
 
 Two cards behind one AMD chipset fail the same silent way
 ([above](#two-cards-behind-one-amd-chipset-the-copy-finishes-nothing-arrives)).
+
+## Two cards on two CPU sockets: slower than system RAM
+
+**You see:** on a server board with two CPUs (a dual-socket X99 or X79, an HP ProLiant), two cards that sit on
+different CPUs run slower with VRAMShare than without it. Copies between them run at about 0.3 GB/s, and llama.cpp
+reads prompts at less than a third of its speed. Every result is still right.
+
+**What it means:** the older Intel server CPUs pass data between a card on one CPU and a card on the other very
+slowly. System RAM is ten to forty times faster for that pair. NVIDIA's driver refuses
+[CUDA P2P](glossary.md#p2p-peer-to-peer-peer-access) there for the same reason: `nvidia-smi topo -p2p r` says `TNS`.
+
+**What to do:**
+
+- Put both cards in slots of the same CPU, if the board allows it. The board's manual says which slots belong to which
+  CPU, and `nvidia-smi topo -m` then shows `PIX`, `PXB`, `NODE` or `PHB` between them instead of `SYS`.
+- Otherwise leave that pair on system RAM. The NCCL fork does this by itself from release `.4`: its log says `the
+  cards sit on two Intel CPU sockets`. With an older release, leave `NCCL_VRAMSHARE_TRANSPORT` unset on that machine.
+- `NCCL_VRAMSHARE_CROSS_SOCKET=1` makes the fork use VRAMShare for such a pair anyway, for measuring.
+
+**Cause:** the X58 and the Xeon E5 / E7 generations up to v4 (Sandy Bridge, Ivy Bridge, Haswell, Broadwell) link their
+CPUs with QPI, and data between a card on one CPU and a card on the other crosses that link. Writes into the other
+card's memory crawl there, and reads are only a little faster. Newer Xeons (UPI, from the Xeon Scalable generation on)
+and two-socket AMD EPYC boards have not been measured.
+
+**How it was found:** an outside report
+([the results](results/nccl.md#two-tesla-p40s-on-two-cpu-sockets-of-an-x99-server-works-slower-than-system-ram)): two
+Tesla P40s, one on each CPU of a dual-socket X99. VRAMShare wrote into the other card at 0.30 GB/s and read at
+0.95 GB/s, against 11.4 GB/s through system RAM. CUDA P2P forced across four Xeon E7 v4 CPUs of an HP DL580, with the
+P2P guide's driver, moved the same: 0.24 GB/s writing, 1.3 GB/s reading. The fork's check now refuses a pair whose
+cards sit under two different CPUs of these generations, with the same test as NVIDIA's driver.
 
 ## The machine resets: `data fabric sync flood`
 

@@ -26,6 +26,7 @@ already works, so this table lists every pair from this repository and from the 
 | [Tesla V100 + GTX 1650 SUPER](#tesla-v100--gtx-1650-super) | Volta + Turing | not possible | **works**, on an x1 riser |
 | [GTX 750 Ti + RTX 3090](#gtx-750-ti--rtx-3090) | Maxwell + Ampere | not possible | **works**, buffers up to about 192 MiB |
 | [Two Tesla V100s](#two-tesla-v100s) | Volta | works | **works** |
+| [Two Tesla P40s on two CPU sockets](#two-tesla-p40s-on-two-cpu-sockets) | Pascal | not possible (two CPUs) | works, **slower than system RAM** |
 | [RTX 2060 + RTX 3060](#rtx-2060--rtx-3060) | Turing + Ampere | works with workarounds | **works** |
 | [Three RTX 3090s](#three-rtx-3090s) | Ampere | works | **works** |
 | [RTX 3080 12 GB + RTX 3080 10 GB](#pairs-vramshare-has-not-run-on) | Ampere | works | not tested |
@@ -141,6 +142,17 @@ Volta, on driver 580.
 - **VRAMShare: works.** 1.67 / 1.63 GB/s, the same as CUDA P2P in that PCIe 2.0 x4 slot.
 - **CUDA P2P: works** on the stock 580 with the IOMMU in passthrough
   ([P2P guide](https://github.com/Cinderella-Man/how-to-enable-p2p-on-nvidia-gpus/blob/main/docs/pascal-and-volta.md)).
+
+### Two Tesla P40s on two CPU sockets
+
+Pascal, on driver 580 (closed modules), a dual-socket X99 with one card on each CPU.
+
+- **VRAMShare: works, but slower than system RAM.** Copies 0.30 GB/s written and 0.95 GB/s read, against 11.4 GB/s
+  through system RAM; llama.cpp's prompts 71 % slower. The fork keeps such a pair on system RAM by itself from release
+  `.4` ([troubleshooting](troubleshooting.md#two-cards-on-two-cpu-sockets-slower-than-system-ram),
+  [the report](results/nccl.md#two-tesla-p40s-on-two-cpu-sockets-of-an-x99-server-works-slower-than-system-ram)).
+- **CUDA P2P: not possible.** NVIDIA's driver refuses cards on two CPUs of this generation (`TNS`).
+- Both cards on one CPU of the same board: not tested.
 
 ### RTX 2060 + RTX 3060
 

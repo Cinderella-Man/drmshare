@@ -48,6 +48,8 @@ that card's process.
 | `NCCL_VRAMSHARE_BATCH=<n>` | 1 | Up to `n` steps per copy-engine submission, with one read-back. No gain measured so far. |
 | `NCCL_VRAMSHARE_PROFILE=1` | off | For finding where time goes. Prints, for each connection when it closes, its steps, MiB, the CPU time to record and submit a step, the time from submission to completion and GB/s. |
 | `NCCL_VRAMSHARE_TEST_REFUSE=<a>,<b>` | unset | For testing the fallback: refuses the pair `a` and `b` as if its check had failed. CUDA devices in one process; ranks with one process per GPU. |
+| `NCCL_VRAMSHARE_CROSS_SOCKET=1` | off | Takes a pair whose cards sit on two CPUs of an older Intel server (X58, Xeon E5 / E7 up to v4) anyway. By default the fork leaves such a pair on system RAM, which is ten or more times faster there ([troubleshooting](troubleshooting.md#two-cards-on-two-cpu-sockets-slower-than-system-ram)). For measuring. |
+| `NCCL_VRAMSHARE_TEST_SYSFS=<dir>` | unset | For testing the refusal above without such a machine: the fork reads the cards' root ports from `<dir>/<bus id>` (a made-up copy of `/sys/bus/pci/devices`) instead. |
 | `NCCL_VRAMSHARE_TEST_NO_IMPORT=<CUDA device>` | unset | For testing direct mode's fallback: that card's import of the other card's memory fails, as on a driver without it, and its pairs go through system RAM. |
 
 <a id="nccl_drmshare_order-readback-or-release"></a>

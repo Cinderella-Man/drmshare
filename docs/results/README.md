@@ -100,6 +100,7 @@ Copies of 1 GiB into the first card's memory / into the second card's, every wor
 | 580, closed | GTX 750 Ti (PCIe 3.0 x4 chipset slot) + RTX 3090 (PCIe 4.0 x16) | **2.95 / 3.28 GB/s** | **5.63 GB/s** | **2.4 / 1.9 µs** | 2.52 / 2.80 GB/s, 14.4 / 18.1 µs |
 | 580 open, 595, 615 | RTX 2060 (PCIe 3.0 x4 chipset slot) + RTX 3060 (PCIe 4.0 x16) | **2.93-2.97 / 3.18-3.28 GB/s** | **5.61-5.64 GB/s** | **1.6-2.2 / 2.7-3.1 µs** | 2.47 / 2.78 GB/s, 13.5 / 17.8 µs |
 | 615 open | RTX 3090 (PCIe 4.0 x4 chipset slot) + RTX 3090 (PCIe 4.0 x8) | **6.60 / 6.60 GB/s** | **12.84 GB/s** | **3.2 / 2.6 µs** | 4.11 / 4.02 GB/s, 18.8 / 15.5 µs |
+| 580, closed | two Tesla P40 (PCIe 3.0 x16 each, on the two CPUs of a dual-socket X99) | 0.30 GB/s written, 0.95 GB/s read: **slower than system RAM** ([why](nccl.md#two-tesla-p40s-on-two-cpu-sockets-of-an-x99-server-works-slower-than-system-ram)) | not measured | 0.73-0.78 µs | 11.4 GB/s, 6.9-7.4 µs |
 
 **The slot sets these speeds, not the method:** a PCIe 3.0 x4 link carries about 3.3 GB/s each way at most, and every
 route between two cards, memory sharing, system RAM or CUDA P2P, is capped by the slower card's link. Both ways at once
