@@ -5,7 +5,7 @@
 - **Who it is for:** you set VRAMShare up a while ago and want to know what is new, or you want the date of a change.
 - **How to use it:** the guides describe the current state only; the dates live here.
 
-## 2026-12-02
+## 2026-12-03
 
 - **NCCL fork v2.32.7-vramshare.3** (`00dfcb4`, branch `2.32.7-vramshare`): **faster over CUDA P2P between RTX 30
   cards**, with nothing to set ([nccl.md](docs/nccl.md#faster-over-cuda-p2p-rtx-30-cards-on-one-machine)). Two cards
@@ -14,9 +14,13 @@
   (`NCCL_VRAMSHARE_P2P_CHANNELS`, `NCCL_VRAMSHARE_ONE_MSG_BIG`); every RTX 30 job runs NCCL's ring on fewer threads
   (`NCCL_VRAMSHARE_P2P_THREADS`) and LL128 over PCIe on an AMD CPU (`NCCL_VRAMSHARE_LL128`); the cards read instead
   of write where every pair qualifies (`NCCL_VRAMSHARE_P2P_READ`: the P2P guide's `NCCL_P2P_READ_ENABLE=1` tip,
-  automatic). llama.cpp on two RTX 3090s: prompts about 4 % faster, generation about 1 %; vLLM with its own all-reduce
-  on: up to 5 % faster generation. Other cards and VRAMShare's routes run as with `.2`. New:
+  automatic). Against NVIDIA's NCCL 2.32.7 on two RTX 3090s: llama.cpp generation 3 % faster, prompts 2 %, training
+  2 %; on three, generation 2 %; vLLM with its own all-reduce on: up to 5 % faster generation than vLLM as installed
+  ([results](docs/results/nccl.md#release-3-final)). Other cards and VRAMShare's routes run as with `.2`. New:
   `NCCL_VRAMSHARE_SPLIT_BYTES=auto` times both lanes at start and sets the cut for the machine (opt-in).
+
+## 2026-12-02
+
 - **vLLM where CUDA P2P works too: keep vLLM's own all-reduce.** On two RTX 3090s with the P2P guide's patched driver,
   vLLM's own all-reduce made it generate 26-37 % faster than with P2P off; the released fork under it changed
   nothing, and carrying every sum instead it was 5-21 % slower

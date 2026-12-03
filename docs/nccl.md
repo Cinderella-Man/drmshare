@@ -683,11 +683,12 @@ and two or three RTX 3060 to 3090 cards. Use it in place of NVIDIA's NCCL; VRAMS
   lanes and cost 26 % with a card behind the chipset. The fork turns reads on only where every pair qualifies: an AMD
   CPU, every card on its lanes at PCIe 4.0 x8 or better.
 
-In whole programs on two RTX 3090s: llama.cpp read prompts about 4 % faster than with release .2 and generated about
-1 % faster. On three cards llama.cpp was level. **vLLM: keep its own all-reduce on**
+In whole programs, against NVIDIA's NCCL 2.32.7 with the P2P guide's settings: on two RTX 3090s llama.cpp generated 3 %
+faster and read prompts 2 % faster, and GPT training ran 2 % faster; on three, generation was 2 % faster and prompts
+level. **vLLM: keep its own all-reduce on**
 ([vLLM where CUDA P2P works too](#vllm-where-cuda-p2p-works-too-keep-vllms-own-all-reduce)); the fork under it made
-vLLM generate up to 5 % faster at batch 8 to 256 and read prompts 9 % faster. Every check gave the same bits as
-NVIDIA's NCCL.
+vLLM generate 2-5 % faster at batch 32 to 256 and read prompts 9 % faster than vLLM as installed. Every check gave
+the right results.
 
 Where these changes apply, and where they stay off:
 
