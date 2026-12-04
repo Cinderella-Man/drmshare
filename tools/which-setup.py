@@ -432,7 +432,7 @@ def ver(v):
 
 def nccl_tip_lines(gpus, intel):
     """The NCCL lines for a set CUDA pairs over P2P: with RTX 30 cards only (compute capability 8.6), VRAMShare's NCCL
-    fork first (release v2.32.7-vramshare.3: reads where every card is on an AMD CPU's lanes, a two-card kernel of its
+    fork first (release v2.32.7-vramshare.4: reads where every card is on an AMD CPU's lanes, all-reduce kernels of its
     own); then the read setting for stock NCCL, said to be measured on RTX 3090s on an AMD board only."""
     lines = []
     if len(gpus) < 2:
@@ -440,11 +440,11 @@ def nccl_tip_lines(gpus, intel):
     rtx30 = all(getattr(g, 'cc', None) == (8, 6) for g in gpus)
     if rtx30:
         lines.append('  with RTX 30 cards only, better than stock NCCL: VRAMShare\'s NCCL fork, release '
-                     'v2.32.7-vramshare.3, a drop-in libnccl.so.2 that is faster over P2P with nothing to set. '
+                     'v2.32.7-vramshare.4, a drop-in libnccl.so.2 that is faster over P2P with nothing to set. '
                      + ('It reads instead of writing where every card is on an AMD CPU\'s lanes (NCCL_P2P_READ_ENABLE=1 '
                         'by itself) and adds' if not intel else 'It adds')
-                     + ' two cards\' mid-sized all-reduces with a kernel of its own (two RTX 3090s: 22-37 % faster at '
-                     '32-512 KiB, llama.cpp generation 3 % faster; measured on two and three cards): '
+                     + ' small and mid-sized all-reduces with kernels of its own (two RTX 3090s: 38-46 % faster up to '
+                     '128 KiB, llama.cpp generation 5 % faster; measured on two and three cards): '
                      f'{P2P_GUIDE}/blob/main/docs/procedure.md#rtx-30-cards-an-nccl-that-is-faster-over-p2p')
     if all(g.place == 'cpu' for g in gpus):
         caveat = '' if rtx30 and not intel else ('; measured on RTX 3090s on an AMD board only, so compare with and '

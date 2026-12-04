@@ -5,6 +5,26 @@
 - **Who it is for:** you set VRAMShare up a while ago and want to know what is new, or you want the date of a change.
 - **How to use it:** the guides describe the current state only; the dates live here.
 
+## 2026-12-04
+
+- **NCCL fork v2.32.7-vramshare.4** (`8189a36`, branch `2.32.7-vramshare`): **small all-reduces a third to almost
+  half faster on RTX 30 cards**, over CUDA P2P and on VRAMShare's direct mode, with nothing to set
+  ([nccl.md](docs/nccl.md#faster-over-cuda-p2p-rtx-30-cards-on-one-machine)). Two or three cards add sums of up to
+  384 KiB with a new kernel of the fork's own (`NCCL_VRAMSHARE_ONESHOTN`). Against NVIDIA's NCCL 2.32.7 on two RTX
+  3090s: the smallest sums 38-40 % faster, 32-128 KiB 43-46 %, llama.cpp generation 5 % faster; on three, 40-45 % and
+  8 % ([results](docs/results/nccl.md#release-4-final)). vLLM: keep its own all-reduce on (the fork under it, up to 5 %
+  faster generation than vLLM as installed, as with `.3`).
+- **Fixed in `.4`: release `.3` gave wrong sums or hung** when one two-card communicator was called from two CUDA
+  streams that do not wait on each other (its one-shot all-reduce ran outside NCCL's order). With `.3`,
+  `NCCL_VRAMSHARE_ONESHOT=0` avoids it.
+- **Fixed in `.4`: two cards on two CPUs of an older Intel server** (X58, Xeon E5 / E7 up to v4) now stay on system
+  RAM, which is ten or more times faster there; the fork's log says why, and `NCCL_VRAMSHARE_CROSS_SOCKET=1` takes
+  such a pair anyway ([troubleshooting](docs/troubleshooting.md#two-cards-on-two-cpu-sockets-slower-than-system-ram),
+  [the report](docs/results/nccl.md#two-tesla-p40s-on-two-cpu-sockets-of-an-x99-server-works-slower-than-system-ram)).
+- **Fixed in `.4`: a file-descriptor leak in NVIDIA's NCCL** when a buffer registration fails: a process could run out
+  of open files within a second. The fork releases everything on every failure.
+- **`tools/which-setup.py` names release `.4` first** for a set of RTX 30 cards that CUDA pairs.
+
 ## 2026-12-03
 
 - **NCCL fork v2.32.7-vramshare.3** (`00dfcb4`, branch `2.32.7-vramshare`): **faster over CUDA P2P between RTX 30
